@@ -227,6 +227,16 @@ export const formatApi = {
 };
 
 export interface Sensor { label: string; celsius: number }
+export interface DiskHealth {
+  name: string; kind: string | null; interface: string | null; capacity_bytes: number | null; internal: boolean | null;
+  smart_status: string | null; temp_c: number | null; wear_pct: number | null;
+  available_spare_pct: number | null; spare_threshold_pct: number | null;
+  data_written_bytes: number | null; data_read_bytes: number | null; power_on_hours: number | null; power_cycles: number | null;
+  unsafe_shutdowns: number | null; media_errors: number | null;
+  reallocated_sectors: number | null; pending_sectors: number | null; uncorrectable_sectors: number | null;
+  /** "Good", "Watch" or "Replace soon"; null when there's nothing to judge by. */
+  verdict: string | null; concerns: string[]; note: string | null;
+}
 export interface Health {
   temps: { cpu: Sensor[]; gpu: Sensor[]; storage: Sensor[]; battery: Sensor[]; ram: Sensor[]; other: Sensor[]; note: string | null };
   fans: { fans: { index: number; rpm: number; min_rpm: number | null; max_rpm: number | null }[]; note: string | null };
@@ -242,7 +252,7 @@ export interface Health {
     adapter_connected: boolean; adapter_name: string | null; adapter_watts: number | null;
     adapter_voltage_v: number | null; adapter_current_a: number | null; system_power_w: number | null; note: string | null;
   };
-  storage: { name: string; smart_status: string | null; temp_c: number | null; wear_pct: number | null; data_written_bytes: number | null; power_on_hours: number | null; note: string | null }[];
+  storage: DiskHealth[];
   storage_note: string | null;
   ram_temp_note: string | null;
   history: { day: number; health_pct: number; max_mah: number; design_mah: number; cycles: number }[];
@@ -252,4 +262,37 @@ export interface Health {
 
 export const healthApi = {
   get: () => invoke<Health>("get_health"),
+};
+
+export interface CacheInfo { level: number; kind: string; size_bytes: number; count: number | null; scope: string | null }
+export interface MemModule {
+  slot: string | null; size_bytes: number | null; kind: string | null; speed_mts: number | null;
+  manufacturer: string | null; part: string | null; status: string | null;
+}
+export interface GpuInfo {
+  name: string; vendor: string | null; cores: number | null; vram_total_bytes: number | null; vram_used_bytes: number | null;
+  unified_memory: boolean; utilization: number | null; temp_c: number | null; driver: string | null; note: string | null;
+}
+export interface Hardware {
+  cpu: {
+    brand: string; vendor: string; arch: string; physical_cores: number | null; logical_cores: number;
+    performance_cores: number | null; efficiency_cores: number | null; frequency_mhz: number | null;
+    usage: number; per_core: number[]; note: string | null;
+  };
+  caches: CacheInfo[];
+  caches_note: string | null;
+  memory: {
+    total_bytes: number; used_bytes: number; available_bytes: number; swap_total_bytes: number; swap_used_bytes: number;
+    compressed_bytes: number | null; pressure: "Normal" | "Elevated" | "High"; pressure_basis: string;
+    modules: MemModule[]; modules_note: string | null; ecc: { corrected: number; uncorrected: number } | null;
+    health: "Good" | "Watch" | "Problem"; concerns: string[]; test_hint: string;
+  };
+  gpus: GpuInfo[];
+  gpus_note: string | null;
+  disks: DiskHealth[];
+  disks_note: string | null;
+}
+
+export const hardwareApi = {
+  get: () => invoke<Hardware>("get_hardware"),
 };

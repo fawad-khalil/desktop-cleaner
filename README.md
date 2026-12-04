@@ -22,6 +22,13 @@ Rust + Tauri v2 and a SvelteKit (TypeScript) frontend.
   power adapter and system draw, SMART status, per-app power use, a daily battery-health trend with an
   estimate of when it reaches 80%, and a drain estimate. Anything the OS doesn't expose without admin rights
   is shown as not available, with the reason.
+- **Hardware**: processor model, physical/logical and performance/efficiency cores with live per-core load;
+  L1/L2/L3 cache sizes and how they're shared; memory usage, pressure, swap, compression, modules (type, speed,
+  maker) and error-correction counters with a health verdict; GPUs with core count, video memory (or unified
+  memory) and live use; every physical SSD/HDD with type, interface, capacity and SMART details (wear, spare
+  blocks, data written/read, power-on hours, unsafe shutdowns, media errors, remapped/pending/unreadable
+  sectors) rated Good, Watch or Replace soon. Install smartmontools (`brew install smartmontools`) for the full
+  SMART log on macOS.
 - **Search**: every cleaning list has a search box (plain text or regex, optional case-sensitivity) with
   Select matching; Old files and Disk "Find files" search every file on the backend.
 - **Drives**: volumes; format non-system drives (Windows and Linux).

@@ -3,6 +3,7 @@ mod caches;
 mod cleanup;
 mod disk;
 mod format;
+mod hardware;
 mod health;
 mod index;
 mod leftovers;
@@ -154,6 +155,12 @@ async fn get_health() -> Result<health::Health, String> {
     blocking(|| Ok(health::read(&health::STATE))).await
 }
 
+/// Processor cores and caches, memory, graphics and drive health.
+#[tauri::command]
+async fn get_hardware() -> Result<hardware::Hardware, String> {
+    blocking(|| Ok(hardware::read())).await
+}
+
 /// Space freed this session and all time, with recent cleanups.
 #[tauri::command]
 fn cleaning_stats() -> stats::Summary {
@@ -237,6 +244,7 @@ pub fn run() {
             cleanup_execute,
             cleaning_stats,
             get_health,
+            get_hardware,
             check_path,
             find_leftovers,
             open_system_cleanup,
