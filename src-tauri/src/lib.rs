@@ -11,6 +11,7 @@ mod privacy;
 mod processes;
 mod safety;
 mod search;
+mod smart;
 mod stats;
 mod uninstall;
 mod watch;

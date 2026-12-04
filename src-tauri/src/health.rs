@@ -609,12 +609,15 @@ mod platform {
                 temp_c: if internal == Some(true) { temps.storage.iter().map(|t| t.celsius).reduce(f32::max) } else { None },
                 ..Default::default()
             };
-            if !super::smartctl(&mut disk, &id) {
+            let native = crate::smart::mac::nvme_log(&id).is_some_and(|log| crate::smart::apply_nvme_log(&mut disk, &log));
+            if !native && !super::smartctl(&mut disk, &id) && disk.smart_status.is_none() {
                 disk.note = Some(if internal == Some(true) {
-                    "Wear, errors and data written live in the drive's SMART log, which macOS only hands to tools like smartctl (brew install smartmontools); install it and they'll appear here.".into()
+                    "This drive doesn't share its SMART log with macOS.".into()
                 } else {
-                    "This drive's enclosure doesn't pass SMART details through, or smartctl (brew install smartmontools) isn't installed.".into()
+                    "This drive's enclosure doesn't pass SMART details through (common with USB adapters).".into()
                 });
+            } else if !native && disk.wear_pct.is_none() && disk.kind.as_deref() != Some("HDD") {
+                disk.note = Some("macOS only reports this drive's overall SMART status, not its wear.".into());
             }
             disks.push(disk);
         }
@@ -900,6 +903,7 @@ mod platform {
 
     pub fn storage(temps: &Temps) -> (Vec<Disk>, Option<String>) {
         let mut disks = Vec::new();
+        let objects = crate::smart::udisks::objects();
         if let Ok(rd) = fs::read_dir("/sys/block") {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -925,8 +929,16 @@ mod platform {
                 if name.starts_with("nvme") {
                     d.temp_c = temps.storage.iter().map(|t| t.celsius).reduce(f32::max);
                 }
-                if !super::smartctl(&mut d, &format!("/dev/{name}")) {
-                    d.note = Some("SMART health needs root (sudo smartctl -a); not read.".into());
+                let native = objects
+                    .as_ref()
+                    .and_then(|o| Some((o, crate::smart::udisks::drive_of(o, &format!("/dev/{name}"))?)))
+                    .is_some_and(|(o, drive)| crate::smart::udisks::fill(&mut d, o, &drive));
+                if !native && !super::smartctl(&mut d, &format!("/dev/{name}")) {
+                    d.note = Some(if objects.is_none() {
+                        "SMART details come from the udisks2 service, which isn't running here (or run sudo smartctl -a).".into()
+                    } else {
+                        "udisks2 has no SMART data for this drive (USB adapters often hide it).".into()
+                    });
                 }
                 disks.push(d);
             }
@@ -1038,6 +1050,15 @@ $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue 
         h.power.note = Some("Windows doesn't report adapter wattage.".into());
     }
 
+    /// A stuck driver can hang the query, so it gets two seconds.
+    fn nvme_log_with_timeout(n: u32) -> Option<[u8; crate::smart::NVME_LOG_LEN]> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::smart::win::nvme_log(n));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
+    }
+
     pub fn storage(_temps: &Temps) -> (Vec<Disk>, Option<String>) {
         // Reliability counters need administrator rights; without them the
         // try/catch leaves those fields empty.
@@ -1045,7 +1066,7 @@ $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue 
 Get-PhysicalDisk | ForEach-Object {
   $r = $null
   try { $r = $_ | Get-StorageReliabilityCounter -ErrorAction Stop } catch {}
-  [pscustomobject]@{ FriendlyName = $_.FriendlyName; HealthStatus = $_.HealthStatus; MediaType = $_.MediaType;
+  [pscustomobject]@{ DeviceId = $_.DeviceId; FriendlyName = $_.FriendlyName; HealthStatus = $_.HealthStatus; MediaType = $_.MediaType;
     BusType = $_.BusType; Size = $_.Size; Temp = $r.Temperature; Wear = $r.Wear; Hours = $r.PowerOnHours;
     ReadErrors = $r.ReadErrorsUncorrected; WriteErrors = $r.WriteErrorsUncorrected; StartStop = $r.StartStopCycleCount }
 } | ConvertTo-Json -Compress
@@ -1075,7 +1096,12 @@ Get-PhysicalDisk | ForEach-Object {
                 .filter(|m| m != "Unspecified");
                 let counters = d.get("Temp").is_some_and(|t| !t.is_null()) || d.get("Wear").is_some_and(|t| !t.is_null());
                 let errors = u("ReadErrors").unwrap_or(0) + u("WriteErrors").unwrap_or(0);
-                Disk {
+                let number = match d.get("DeviceId") {
+                    Some(Value::String(s)) => s.parse::<u32>().ok(),
+                    Some(v) => v.as_u64().map(|n| n as u32),
+                    None => None,
+                };
+                let mut disk = Disk {
                     name: d.get("FriendlyName").and_then(Value::as_str).unwrap_or("Disk").to_string(),
                     kind: media.map(|m| if m == "SSD" && bus.as_deref() == Some("NVMe") { "NVMe SSD".into() } else { m }),
                     interface: bus.clone(),
@@ -1096,9 +1122,20 @@ Get-PhysicalDisk | ForEach-Object {
                     power_on_hours: u("Hours"),
                     power_cycles: u("StartStop"),
                     media_errors: (counters && errors > 0).then_some(errors),
-                    note: (!counters).then(|| "Temperature, wear and error counts need administrator rights (Get-StorageReliabilityCounter).".into()),
+                    note: None,
                     ..Default::default()
+                };
+                // NVMe drives share their health log without administrator rights.
+                let native = disk.interface.as_deref() == Some("NVMe")
+                    && number.and_then(nvme_log_with_timeout).is_some_and(|log| crate::smart::apply_nvme_log(&mut disk, &log));
+                if !native && !counters {
+                    disk.note = Some(if disk.interface.as_deref() == Some("USB") {
+                        "USB adapters usually hide the drive's SMART details.".into()
+                    } else {
+                        "Windows only shares this drive's temperature, wear and error counts with administrator tools.".into()
+                    });
                 }
+                disk
             })
             .collect();
         (disks, None)

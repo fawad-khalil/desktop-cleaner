@@ -27,8 +27,9 @@ Rust + Tauri v2 and a SvelteKit (TypeScript) frontend.
   maker) and error-correction counters with a health verdict; GPUs with core count, video memory (or unified
   memory) and live use; every physical SSD/HDD with type, interface, capacity and SMART details (wear, spare
   blocks, data written/read, power-on hours, unsafe shutdowns, media errors, remapped/pending/unreadable
-  sectors) rated Good, Watch or Replace soon. Install smartmontools (`brew install smartmontools`) for the full
-  SMART log on macOS.
+  sectors) rated Good, Watch or Replace soon. SMART is read natively with no extra install and no admin rights:
+  Apple's NVMe SMART interface on macOS, the NVMe health log on Windows, and the udisks2 service on Linux
+  (smartctl is used as a fallback when installed).
 - **Search**: every cleaning list has a search box (plain text or regex, optional case-sensitivity) with
   Select matching; Old files and Disk "Find files" search every file on the backend.
 - **Drives**: volumes; format non-system drives (Windows and Linux).
