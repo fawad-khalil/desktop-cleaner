@@ -141,7 +141,19 @@ pub fn read() -> Hardware {
     g.sys.refresh_cpu_all();
     g.sys.refresh_memory();
     if g.fixed.is_none() {
-        g.fixed = Some(platform::fixed());
+        let mut f = platform::fixed();
+        // Virtual machines and headless servers can report no GPU or memory
+        // modules at all; every empty section still explains itself.
+        if f.gpus.is_empty() && f.gpus_note.is_none() {
+            f.gpus_note = Some("This system didn't report any graphics devices.".into());
+        }
+        if f.modules.is_empty() && f.modules_note.is_none() {
+            f.modules_note = Some("This system didn't report its memory modules.".into());
+        }
+        if f.caches.is_empty() && f.caches_note.is_none() {
+            f.caches_note = Some("This system didn't report cache sizes.".into());
+        }
+        g.fixed = Some(f);
     }
     let fixed = g.fixed.clone().unwrap_or_default();
     let sys = &g.sys;
