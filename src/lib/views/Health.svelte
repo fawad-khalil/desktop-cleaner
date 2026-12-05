@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, healthApi, type Health, type ProcSnapshot, type Sensor } from "../api";
   import { bytes } from "../format";
+  import { nav } from "../nav.svelte";
 
   let h = $state<Health | null>(null);
   let procs = $state<ProcSnapshot | null>(null);
@@ -180,7 +181,7 @@
     <div class="card">
       <h3>Storage</h3>
       {#each h.storage as d}
-        <p><strong>{d.name}</strong></p>
+        <p><strong>{d.name}</strong>{#if d.verdict} <span class="verdict" class:warnc={d.verdict !== "Good"}>· {d.verdict}</span>{/if}</p>
         <dl>
           <dt>SMART status</dt><dd class:warnc={!!d.smart_status && !/verified|passed|healthy|ok/i.test(d.smart_status)}>{d.smart_status ?? "Not available"}</dd>
           <dt>Temperature</dt><dd>{deg(d.temp_c)}</dd>
@@ -192,6 +193,7 @@
       {:else}
         <p class="na">{h.storage_note ?? "No disks found."}</p>
       {/each}
+      <button class="link" onclick={() => (nav.tab = "hardware")}>Full drive health, memory, processor and graphics in Hardware →</button>
     </div>
   </div>
 
@@ -304,6 +306,8 @@
   dt { color: var(--muted); }
   dd { margin: 0; }
   .warnc { color: var(--danger); font-weight: 600; }
+  .verdict { font-size: 12px; color: #1f8a5f; }
+  .link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; margin-top: 6px; }
   .chart { width: 100%; height: 90px; display: block; margin: 6px 0; }
   .line { fill: none; stroke: var(--accent); stroke-width: 2; }
   .ref { stroke: var(--danger); stroke-dasharray: 4 4; stroke-width: 1; }

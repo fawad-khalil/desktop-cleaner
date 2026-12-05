@@ -85,16 +85,38 @@ pub struct Power {
     pub note: Option<String>,
 }
 
-#[derive(Serialize, Default, Clone)]
+#[derive(Serialize, Default, Clone, Debug)]
 pub struct Disk {
     pub name: String,
+    /// "SSD", "HDD" or "NVMe SSD", when known.
+    pub kind: Option<String>,
+    /// How it's attached: "NVMe", "SATA", "USB"…
+    pub interface: Option<String>,
+    pub capacity_bytes: Option<u64>,
+    pub internal: Option<bool>,
     /// "Verified", "Failing", "OK"… as the OS words it.
     pub smart_status: Option<String>,
     pub temp_c: Option<f32>,
-    /// NVMe "percentage used" (wear).
+    /// SSD wear: NVMe "percentage used", or 100 − the SATA SSD life left.
     pub wear_pct: Option<f32>,
+    /// NVMe spare blocks left, and the level the drive warns at.
+    pub available_spare_pct: Option<f32>,
+    pub spare_threshold_pct: Option<f32>,
     pub data_written_bytes: Option<u64>,
+    pub data_read_bytes: Option<u64>,
     pub power_on_hours: Option<u64>,
+    pub power_cycles: Option<u64>,
+    pub unsafe_shutdowns: Option<u64>,
+    /// NVMe media and data integrity errors.
+    pub media_errors: Option<u64>,
+    /// HDD / SATA: sectors remapped, waiting to be remapped, and unreadable.
+    pub reallocated_sectors: Option<u64>,
+    pub pending_sectors: Option<u64>,
+    pub uncorrectable_sectors: Option<u64>,
+    /// "Good", "Watch" or "Replace soon", from the readings above.
+    pub verdict: Option<String>,
+    /// Why the verdict isn't "Good", in plain words.
+    pub concerns: Vec<String>,
     pub note: Option<String>,
 }
 
@@ -326,6 +348,9 @@ pub fn read(state: &HealthState) -> Health {
         h.storage = d.clone();
         h.storage_note = n.clone();
     }
+    for d in &mut h.storage {
+        assess_disk(d);
+    }
     if h.temps.ram.is_empty() {
         h.ram_temp_note = Some("Memory temperature isn't exposed by this computer's sensors.".into());
     }
@@ -345,6 +370,87 @@ pub fn read(state: &HealthState) -> Health {
         h.drain = g.drain.clone();
     }
     h
+}
+
+/// Physical disks with their SMART readings and a verdict (cached for a
+/// minute, shared with the Health screen).
+pub fn storage(state: &HealthState) -> (Vec<Disk>, Option<String>) {
+    let mut g = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = g.storage.as_ref().is_some_and(|(t, _, _)| t.elapsed().as_secs() < 60);
+    if !fresh {
+        let temps = read_temps(&mut g.comps);
+        let (disks, note) = platform::storage(&temps);
+        g.storage = Some((Instant::now(), disks, note));
+    }
+    let (_, disks, note) = g.storage.clone().unwrap_or((Instant::now(), Vec::new(), None));
+    let disks = disks
+        .into_iter()
+        .map(|mut d| {
+            assess_disk(&mut d);
+            d
+        })
+        .collect();
+    (disks, note)
+}
+
+/// Turns the raw SMART readings into "Good", "Watch" or "Replace soon".
+/// Thresholds follow what drive makers and smartmontools treat as warning
+/// signs; with nothing to go on, there's no verdict.
+pub fn assess_disk(d: &mut Disk) {
+    let mut bad = Vec::new();
+    let mut watch = Vec::new();
+    if let Some(s) = &d.smart_status {
+        let l = s.to_lowercase();
+        if l.contains("fail") || l.contains("unhealthy") {
+            bad.push(format!("The drive reports its SMART status as \"{s}\"."));
+        } else if l.contains("warn") {
+            watch.push(format!("The drive reports a SMART warning (\"{s}\")."));
+        }
+    }
+    if let Some(w) = d.wear_pct {
+        if w >= 90.0 {
+            bad.push(format!("{w:.0}% of its rated write endurance is used."));
+        } else if w >= 70.0 {
+            watch.push(format!("{w:.0}% of its rated write endurance is used."));
+        }
+    }
+    if let (Some(a), Some(t)) = (d.available_spare_pct, d.spare_threshold_pct) {
+        if a <= t {
+            bad.push(format!("Spare blocks are down to {a:.0}% (the drive warns at {t:.0}%)."));
+        } else if a < 50.0 {
+            watch.push(format!("Spare blocks are down to {a:.0}%."));
+        }
+    }
+    if let Some(n) = d.media_errors.filter(|n| *n > 0) {
+        watch.push(format!("{n} media or data integrity errors were logged."));
+    }
+    if let Some(n) = d.uncorrectable_sectors.filter(|n| *n > 0) {
+        bad.push(format!("{n} sectors can't be read."));
+    }
+    if let Some(n) = d.pending_sectors.filter(|n| *n > 0) {
+        bad.push(format!("{n} sectors are waiting to be remapped."));
+    }
+    if let Some(n) = d.reallocated_sectors.filter(|n| *n > 0) {
+        if n >= 100 {
+            bad.push(format!("{n} sectors have been remapped."));
+        } else {
+            watch.push(format!("{n} sectors have been remapped."));
+        }
+    }
+    if let Some(t) = d.temp_c.filter(|t| *t >= 70.0) {
+        watch.push(format!("It's running hot ({t:.0} °C)."));
+    }
+    let known = d.smart_status.is_some() || d.wear_pct.is_some() || d.reallocated_sectors.is_some() || d.media_errors.is_some();
+    d.verdict = if !bad.is_empty() {
+        Some("Replace soon".into())
+    } else if !watch.is_empty() {
+        Some("Watch".into())
+    } else if known {
+        Some("Good".into())
+    } else {
+        None
+    };
+    d.concerns = bad.into_iter().chain(watch).collect();
 }
 
 // ---------------------------------------------------------------------------
@@ -472,24 +578,53 @@ mod platform {
         }
     }
 
+    fn diskutil(args: &[&str]) -> Option<Dictionary> {
+        let out = std::process::Command::new("/usr/sbin/diskutil").args(args).output().ok()?;
+        Value::from_reader_xml(&out.stdout[..]).ok()?.into_dictionary()
+    }
+
     pub fn storage(temps: &Temps) -> (Vec<Disk>, Option<String>) {
-        let out = std::process::Command::new("/usr/sbin/diskutil").args(["info", "-plist", "disk0"]).output();
-        let Some(d) = out.ok().and_then(|o| Value::from_reader_xml(&o.stdout[..]).ok()).and_then(|v| v.into_dictionary()) else {
-            return (Vec::new(), Some("Couldn't read the internal disk's details.".into()));
-        };
-        let s = |k: &str| d.get(k).and_then(Value::as_string).filter(|s| !s.is_empty()).map(str::to_string);
-        let mut disk = Disk {
-            name: s("MediaName").or_else(|| s("IORegistryEntryName")).unwrap_or_else(|| "Internal disk".into()),
-            smart_status: s("SMARTStatus"),
-            temp_c: temps.storage.iter().map(|t| t.celsius).reduce(f32::max),
-            ..Default::default()
-        };
-        if !super::smartctl(&mut disk, "disk0") {
-            disk.note = Some(
-                "Wear and data written live in the NVMe SMART log, which macOS only hands to tools like smartctl (brew install smartmontools); install it and they'll appear here.".into(),
-            );
+        // Every physical disk (internal and external); disk0 if listing fails.
+        let whole: Vec<String> = diskutil(&["list", "-plist", "physical"])
+            .and_then(|d| d.get("WholeDisks").and_then(Value::as_array).cloned())
+            .map(|a| a.iter().filter_map(Value::as_string).map(str::to_string).collect())
+            .filter(|v: &Vec<String>| !v.is_empty())
+            .unwrap_or_else(|| vec!["disk0".into()]);
+        let mut disks = Vec::new();
+        for id in whole {
+            let Some(d) = diskutil(&["info", "-plist", &id]) else { continue };
+            let s = |k: &str| d.get(k).and_then(Value::as_string).filter(|s| !s.is_empty()).map(str::to_string);
+            let internal = d.get("Internal").and_then(Value::as_boolean);
+            let ssd = d.get("SolidState").and_then(Value::as_boolean);
+            let bus = s("BusProtocol");
+            let nvme = bus.as_deref().is_some_and(|b| b.contains("PCI") || b.contains("Apple Fabric") || b.contains("NVMe"));
+            let mut disk = Disk {
+                name: format!("{} ({id})", s("MediaName").or_else(|| s("IORegistryEntryName")).unwrap_or_else(|| "Disk".into())),
+                kind: ssd.map(|ssd| if !ssd { "HDD" } else if nvme { "NVMe SSD" } else { "SSD" }.to_string()),
+                interface: bus,
+                capacity_bytes: d.get("TotalSize").or_else(|| d.get("Size")).and_then(Value::as_unsigned_integer),
+                internal,
+                smart_status: s("SMARTStatus").filter(|s| s != "Not Supported"),
+                // The SoC's NAND sensors belong to the internal disk only.
+                temp_c: if internal == Some(true) { temps.storage.iter().map(|t| t.celsius).reduce(f32::max) } else { None },
+                ..Default::default()
+            };
+            let native = crate::smart::mac::nvme_log(&id).is_some_and(|log| crate::smart::apply_nvme_log(&mut disk, &log));
+            if !native && !super::smartctl(&mut disk, &id) && disk.smart_status.is_none() {
+                disk.note = Some(if internal == Some(true) {
+                    "This drive doesn't share its SMART log with macOS.".into()
+                } else {
+                    "This drive's enclosure doesn't pass SMART details through (common with USB adapters).".into()
+                });
+            } else if !native && disk.wear_pct.is_none() && disk.kind.as_deref() != Some("HDD") {
+                disk.note = Some("macOS only reports this drive's overall SMART status, not its wear.".into());
+            }
+            disks.push(disk);
         }
-        (vec![disk], None)
+        if disks.is_empty() {
+            return (Vec::new(), Some("Couldn't read the disks' details.".into()));
+        }
+        (disks, None)
     }
 
     /// Fan speeds from the System Management Controller (no admin needed).
@@ -768,6 +903,7 @@ mod platform {
 
     pub fn storage(temps: &Temps) -> (Vec<Disk>, Option<String>) {
         let mut disks = Vec::new();
+        let objects = crate::smart::udisks::objects();
         if let Ok(rd) = fs::read_dir("/sys/block") {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -775,17 +911,53 @@ mod platform {
                     continue;
                 }
                 let model = read(&e.path().join("device/model")).unwrap_or_else(|| name.clone());
-                let mut d = Disk { name: format!("{model} ({name})"), ..Default::default() };
+                let nvme = name.starts_with("nvme");
+                let rotational = read(&e.path().join("queue/rotational")).map(|r| r == "1");
+                let removable = read(&e.path().join("removable")).map(|r| r == "1");
+                let mut d = Disk {
+                    name: format!("{model} ({name})"),
+                    kind: rotational.map(|r| if r { "HDD" } else if nvme { "NVMe SSD" } else { "SSD" }.to_string()),
+                    interface: if nvme { Some("NVMe".into()) } else { transport(&e.path()) },
+                    // /sys/block sizes are in 512-byte sectors whatever the drive's own.
+                    capacity_bytes: num(&e.path().join("size")).map(|s| s as u64 * 512).filter(|b| *b > 0),
+                    internal: removable.map(|r| !r),
+                    ..Default::default()
+                };
+                if d.capacity_bytes.is_none() {
+                    continue;
+                }
                 if name.starts_with("nvme") {
                     d.temp_c = temps.storage.iter().map(|t| t.celsius).reduce(f32::max);
                 }
-                if !super::smartctl(&mut d, &format!("/dev/{name}")) {
-                    d.note = Some("SMART health needs root (sudo smartctl -a); not read.".into());
+                let native = objects
+                    .as_ref()
+                    .and_then(|o| Some((o, crate::smart::udisks::drive_of(o, &format!("/dev/{name}"))?)))
+                    .is_some_and(|(o, drive)| crate::smart::udisks::fill(&mut d, o, &drive));
+                if !native && !super::smartctl(&mut d, &format!("/dev/{name}")) {
+                    d.note = Some(if objects.is_none() {
+                        "SMART details come from the udisks2 service, which isn't running here (or run sudo smartctl -a).".into()
+                    } else {
+                        "udisks2 has no SMART data for this drive (USB adapters often hide it).".into()
+                    });
                 }
                 disks.push(d);
             }
         }
         (disks, None)
+    }
+
+    /// "usb", "sata"… from the device's path in sysfs.
+    fn transport(dev: &Path) -> Option<String> {
+        let p = fs::canonicalize(dev.join("device")).ok()?.to_string_lossy().to_lowercase();
+        if p.contains("/usb") {
+            Some("USB".into())
+        } else if p.contains("/ata") {
+            Some("SATA".into())
+        } else if p.contains("virtio") {
+            Some("Virtual".into())
+        } else {
+            None
+        }
     }
 }
 
@@ -878,8 +1050,28 @@ $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue 
         h.power.note = Some("Windows doesn't report adapter wattage.".into());
     }
 
+    /// A stuck driver can hang the query, so it gets two seconds.
+    fn nvme_log_with_timeout(n: u32) -> Option<[u8; crate::smart::NVME_LOG_LEN]> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::smart::win::nvme_log(n));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
+    }
+
     pub fn storage(_temps: &Temps) -> (Vec<Disk>, Option<String>) {
-        let Some(v) = ps("Get-PhysicalDisk | Select-Object FriendlyName, HealthStatus, MediaType | ConvertTo-Json -Compress") else {
+        // Reliability counters need administrator rights; without them the
+        // try/catch leaves those fields empty.
+        let script = r#"
+Get-PhysicalDisk | ForEach-Object {
+  $r = $null
+  try { $r = $_ | Get-StorageReliabilityCounter -ErrorAction Stop } catch {}
+  [pscustomobject]@{ DeviceId = $_.DeviceId; FriendlyName = $_.FriendlyName; HealthStatus = $_.HealthStatus; MediaType = $_.MediaType;
+    BusType = $_.BusType; Size = $_.Size; Temp = $r.Temperature; Wear = $r.Wear; Hours = $r.PowerOnHours;
+    ReadErrors = $r.ReadErrorsUncorrected; WriteErrors = $r.WriteErrorsUncorrected; StartStop = $r.StartStopCycleCount }
+} | ConvertTo-Json -Compress
+"#;
+        let Some(v) = ps(script) else {
             return (Vec::new(), Some("Couldn't query disks.".into()));
         };
         let list = match v {
@@ -888,28 +1080,70 @@ $gpuName = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue 
         };
         let disks = list
             .iter()
-            .map(|d| Disk {
-                name: d.get("FriendlyName").and_then(Value::as_str).unwrap_or("Disk").to_string(),
-                smart_status: d.get("HealthStatus").map(|s| match s {
-                    Value::String(s) => s.clone(),
-                    Value::Number(n) => match n.as_u64() {
-                        Some(0) => "Healthy".into(),
-                        Some(1) => "Warning".into(),
-                        Some(2) => "Unhealthy".into(),
+            .map(|d| {
+                let text_or = |k: &str, by_num: &dyn Fn(u64) -> Option<&'static str>| match d.get(k) {
+                    Some(Value::String(s)) => Some(s.clone()),
+                    Some(Value::Number(n)) => n.as_u64().and_then(by_num).map(str::to_string),
+                    _ => None,
+                };
+                let u = |k: &str| d.get(k).and_then(Value::as_u64);
+                let bus = text_or("BusType", &|n| match n {
+                    7 => Some("USB"), 8 => Some("RAID"), 10 => Some("SAS"), 11 => Some("SATA"), 12 => Some("SD"), 17 => Some("NVMe"), _ => None,
+                });
+                let media = text_or("MediaType", &|n| match n {
+                    3 => Some("HDD"), 4 => Some("SSD"), 5 => Some("SCM"), _ => None,
+                })
+                .filter(|m| m != "Unspecified");
+                let counters = d.get("Temp").is_some_and(|t| !t.is_null()) || d.get("Wear").is_some_and(|t| !t.is_null());
+                let errors = u("ReadErrors").unwrap_or(0) + u("WriteErrors").unwrap_or(0);
+                let number = match d.get("DeviceId") {
+                    Some(Value::String(s)) => s.parse::<u32>().ok(),
+                    Some(v) => v.as_u64().map(|n| n as u32),
+                    None => None,
+                };
+                let mut disk = Disk {
+                    name: d.get("FriendlyName").and_then(Value::as_str).unwrap_or("Disk").to_string(),
+                    kind: media.map(|m| if m == "SSD" && bus.as_deref() == Some("NVMe") { "NVMe SSD".into() } else { m }),
+                    interface: bus.clone(),
+                    capacity_bytes: u("Size"),
+                    internal: bus.as_deref().map(|b| b != "USB" && b != "SD"),
+                    smart_status: d.get("HealthStatus").map(|s| match s {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => match n.as_u64() {
+                            Some(0) => "Healthy".into(),
+                            Some(1) => "Warning".into(),
+                            Some(2) => "Unhealthy".into(),
+                            _ => "Unknown".into(),
+                        },
                         _ => "Unknown".into(),
-                    },
-                    _ => "Unknown".into(),
-                }),
-                note: Some("Temperature and wear need administrator rights (Get-StorageReliabilityCounter).".into()),
-                ..Default::default()
+                    }),
+                    temp_c: u("Temp").filter(|t| *t > 0).map(|t| t as f32),
+                    wear_pct: u("Wear").map(|w| w as f32),
+                    power_on_hours: u("Hours"),
+                    power_cycles: u("StartStop"),
+                    media_errors: (counters && errors > 0).then_some(errors),
+                    note: None,
+                    ..Default::default()
+                };
+                // NVMe drives share their health log without administrator rights.
+                let native = disk.interface.as_deref() == Some("NVMe")
+                    && number.and_then(nvme_log_with_timeout).is_some_and(|log| crate::smart::apply_nvme_log(&mut disk, &log));
+                if !native && !counters {
+                    disk.note = Some(if disk.interface.as_deref() == Some("USB") {
+                        "USB adapters usually hide the drive's SMART details.".into()
+                    } else {
+                        "Windows only shares this drive's temperature, wear and error counts with administrator tools.".into()
+                    });
+                }
+                disk
             })
             .collect();
         (disks, None)
     }
 }
 
-/// Fills temperature, wear and data written from smartctl's JSON output,
-/// when smartctl is installed and allowed to read the disk.
+/// Fills temperature, wear, errors and data written from smartctl's JSON
+/// output, when smartctl is installed and allowed to read the disk.
 #[cfg_attr(windows, allow(dead_code))]
 fn smartctl(d: &mut Disk, dev: &str) -> bool {
     let candidates = ["smartctl", "/opt/homebrew/bin/smartctl", "/usr/local/bin/smartctl", "/usr/sbin/smartctl"];
@@ -917,18 +1151,67 @@ fn smartctl(d: &mut Disk, dev: &str) -> bool {
         return false;
     };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return false };
+    apply_smartctl(d, &v)
+}
+
+/// Reads smartctl's JSON (NVMe health log or ATA attribute table) into `d`.
+pub fn apply_smartctl(d: &mut Disk, v: &serde_json::Value) -> bool {
     let log = &v["nvme_smart_health_information_log"];
-    if log.is_null() && v["smart_status"].is_null() {
+    let attrs = v["ata_smart_attributes"]["table"].as_array();
+    if log.is_null() && attrs.is_none() && v["smart_status"].is_null() {
         return false;
     }
     if let Some(p) = v["smart_status"]["passed"].as_bool() {
         d.smart_status.get_or_insert_with(|| if p { "Passed".into() } else { "Failing".into() });
     }
     d.temp_c = v["temperature"]["current"].as_f64().map(|t| t as f32).or(d.temp_c);
-    d.wear_pct = log["percentage_used"].as_f64().map(|x| x as f32);
-    // NVMe data units are 1000 × 512 bytes.
-    d.data_written_bytes = log["data_units_written"].as_u64().map(|u| u * 512_000);
-    d.power_on_hours = v["power_on_time"]["hours"].as_u64();
+    d.power_on_hours = v["power_on_time"]["hours"].as_u64().or(d.power_on_hours);
+    d.power_cycles = v["power_cycle_count"].as_u64().or(d.power_cycles);
+    if d.capacity_bytes.is_none() {
+        d.capacity_bytes = v["user_capacity"]["bytes"].as_u64();
+    }
+    if d.kind.is_none() {
+        d.kind = match v["rotation_rate"].as_u64() {
+            Some(0) => Some(if log.is_null() { "SSD" } else { "NVMe SSD" }.into()),
+            Some(_) => Some("HDD".into()),
+            None if !log.is_null() => Some("NVMe SSD".into()),
+            None => None,
+        };
+    }
+    if !log.is_null() {
+        let n = |k: &str| log[k].as_u64();
+        d.wear_pct = log["percentage_used"].as_f64().map(|x| x as f32);
+        d.available_spare_pct = log["available_spare"].as_f64().map(|x| x as f32);
+        d.spare_threshold_pct = log["available_spare_threshold"].as_f64().map(|x| x as f32);
+        // NVMe data units are 1000 × 512 bytes.
+        d.data_written_bytes = n("data_units_written").map(|u| u * 512_000);
+        d.data_read_bytes = n("data_units_read").map(|u| u * 512_000);
+        d.unsafe_shutdowns = n("unsafe_shutdowns");
+        d.media_errors = n("media_errors");
+        d.power_on_hours = n("power_on_hours").or(d.power_on_hours);
+        d.power_cycles = n("power_cycles").or(d.power_cycles);
+    }
+    if let Some(table) = attrs {
+        let raw = |id: u64| {
+            table.iter().find(|a| a["id"].as_u64() == Some(id)).and_then(|a| a["raw"]["value"].as_u64())
+        };
+        let normalized = |id: u64| {
+            table.iter().find(|a| a["id"].as_u64() == Some(id)).and_then(|a| a["value"].as_u64())
+        };
+        d.reallocated_sectors = raw(5);
+        d.pending_sectors = raw(197);
+        d.uncorrectable_sectors = raw(198);
+        d.unsafe_shutdowns = d.unsafe_shutdowns.or(raw(192)).or(raw(174));
+        // SATA SSD life left: 231 (SSD_Life_Left), 233 (Media_Wearout_Indicator),
+        // 177 (Wear_Leveling_Count), 202 (Percent_Lifetime_Remain), as normalized 100→0.
+        if d.wear_pct.is_none() && d.kind.as_deref() != Some("HDD") {
+            d.wear_pct = [231, 233, 177, 202].into_iter().find_map(normalized).filter(|v| *v <= 100).map(|left| 100.0 - left as f32);
+        }
+        // 241: total LBAs written (512 bytes each on almost every drive).
+        if d.data_written_bytes.is_none() {
+            d.data_written_bytes = raw(241).map(|l| l * 512);
+        }
+    }
     true
 }
 
@@ -945,6 +1228,59 @@ mod tests {
         ] {
             assert_eq!(classify(l), k, "{l}");
         }
+    }
+
+    #[test]
+    fn reads_nvme_and_ata_smart_and_judges_drives() {
+        let nvme = serde_json::json!({
+            "smart_status": {"passed": true}, "temperature": {"current": 38},
+            "power_on_time": {"hours": 4100},
+            "nvme_smart_health_information_log": {
+                "percentage_used": 3, "available_spare": 100, "available_spare_threshold": 99,
+                "data_units_written": 1000, "data_units_read": 2000, "unsafe_shutdowns": 12, "media_errors": 0, "power_cycles": 300
+            }
+        });
+        let mut d = Disk::default();
+        assert!(apply_smartctl(&mut d, &nvme));
+        assert_eq!(d.kind.as_deref(), Some("NVMe SSD"));
+        assert_eq!(d.data_written_bytes, Some(512_000_000));
+        assert_eq!(d.unsafe_shutdowns, Some(12));
+        assess_disk(&mut d);
+        assert_eq!(d.verdict.as_deref(), Some("Good"), "{:?}", d.concerns);
+
+        let hdd = serde_json::json!({
+            "smart_status": {"passed": true}, "rotation_rate": 7200, "user_capacity": {"bytes": 2_000_000_000_000u64},
+            "ata_smart_attributes": {"table": [
+                {"id": 5, "value": 100, "raw": {"value": 8}},
+                {"id": 197, "value": 100, "raw": {"value": 0}},
+                {"id": 198, "value": 100, "raw": {"value": 0}},
+                {"id": 177, "value": 40, "raw": {"value": 1}}
+            ]}
+        });
+        let mut d = Disk::default();
+        assert!(apply_smartctl(&mut d, &hdd));
+        assert_eq!(d.kind.as_deref(), Some("HDD"));
+        assert_eq!(d.wear_pct, None, "HDDs have no wear level");
+        assess_disk(&mut d);
+        assert_eq!(d.verdict.as_deref(), Some("Watch"));
+        d.pending_sectors = Some(2);
+        assess_disk(&mut d);
+        assert_eq!(d.verdict.as_deref(), Some("Replace soon"));
+
+        let sata_ssd = serde_json::json!({
+            "rotation_rate": 0, "ata_smart_attributes": {"table": [{"id": 231, "value": 25, "raw": {"value": 25}}]}
+        });
+        let mut d = Disk::default();
+        apply_smartctl(&mut d, &sata_ssd);
+        assert_eq!(d.kind.as_deref(), Some("SSD"));
+        assert_eq!(d.wear_pct, Some(75.0));
+        assess_disk(&mut d);
+        assert_eq!(d.verdict.as_deref(), Some("Watch"));
+
+        let mut unknown = Disk::default();
+        assert!(!apply_smartctl(&mut unknown, &serde_json::json!({"smartctl": {"exit_status": 2}})));
+        assess_disk(&mut unknown);
+        assert_eq!(unknown.verdict, None);
     }
 
     fn batt(health: f32, cycles: u32) -> Battery {
