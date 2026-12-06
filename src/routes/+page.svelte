@@ -4,6 +4,7 @@
   import Processes from "$lib/views/Processes.svelte";
   import Caches from "$lib/views/Caches.svelte";
   import Apps from "$lib/views/Apps.svelte";
+  import Startup from "$lib/views/Startup.svelte";
   import Recommendations from "$lib/views/Recommendations.svelte";
   import Drives from "$lib/views/Drives.svelte";
   import Health from "$lib/views/Health.svelte";
@@ -22,6 +23,7 @@
     { id: "processes", label: "Processes", icon: "▤", view: Processes },
     { id: "caches", label: "Caches", icon: "◫", view: Caches },
     { id: "apps", label: "Apps", icon: "▦", view: Apps },
+    { id: "startup", label: "Startup", icon: "⏻", view: Startup },
     { id: "recommendations", label: "Recommendations", icon: "★", view: Recommendations },
     { id: "health", label: "Health", icon: "♥", view: Health },
     { id: "hardware", label: "Hardware", icon: "▣", view: Hardware },
