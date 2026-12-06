@@ -295,6 +295,27 @@ export const hardwareApi = {
   get: () => invoke<Hardware>("get_hardware"),
 };
 
+export interface AlertSettings {
+  enabled: boolean;
+  run_in_background: boolean;
+  low_disk: boolean;
+  low_disk_pct: number;
+  low_disk_gb: number;
+  drive_health: boolean;
+  battery: boolean;
+  runaway: boolean;
+  runaway_cpu_pct: number;
+  runaway_minutes: number;
+}
+export interface Alert { at: number; kind: string; title: string; body: string }
+export interface AlertsView { settings: AlertSettings; recent: Alert[]; tray: boolean }
+
+export const alertsApi = {
+  get: () => invoke<AlertsView>("get_alerts"),
+  save: (settings: AlertSettings) => invoke<void>("set_alert_settings", { settings }),
+  test: () => invoke<void>("test_alert"),
+};
+
 export interface StartupItem {
   /** Opaque handle for setEnabled. */
   id: string;

@@ -44,6 +44,13 @@ Rust + Tauri v2 and a SvelteKit (TypeScript) frontend.
 - **Search**: every cleaning list has a search box (plain text or regex, optional case-sensitivity) with
   Select matching; Old files and Disk "Find files" search every file on the backend.
 - **Drives**: volumes; format non-system drives (Windows and Linux).
+- **Alerts and tray icon**: desktop notifications for low disk space, a drive's health verdict dropping to
+  Watch or Replace soon, battery health milestones (below 90/80/70/60/50% of design, rated cycle count
+  reached, permanent failure) and a process keeping a CPU core busy for minutes on end. Each is announced once
+  when it starts (remembered across restarts), uses only readings the OS gives without admin rights, and can be
+  turned off or tuned on the Alerts screen. A tray (menu bar on macOS) icon opens the app at a screen, pauses
+  alerts or quits; with it, closing the window keeps the app running in the background. On Linux desktops
+  without a tray, closing the window quits as before.
 
 ## Safety
 
