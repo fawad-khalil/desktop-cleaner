@@ -401,6 +401,16 @@ fn socket_counts() -> Option<HashMap<u32, (u32, u32)>> {
     Some(m)
 }
 
+/// Refreshes processes (memory and CPU since the last refresh) and hands
+/// the system to `f`. Leaves the network counters to `snapshot`.
+pub fn with_system<R>(state: &ProcState, f: impl FnOnce(&System) -> R) -> R {
+    let mut g = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    g.sys.refresh_processes(ProcessesToUpdate::All, true);
+    g.sys.refresh_memory();
+    g.sys.refresh_cpu_usage();
+    f(&g.sys)
+}
+
 pub fn snapshot(state: &ProcState) -> ProcSnapshot {
     let sockets = socket_counts();
     let mut g = state.0.lock().unwrap();

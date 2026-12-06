@@ -294,3 +294,44 @@ export interface Hardware {
 export const hardwareApi = {
   get: () => invoke<Hardware>("get_hardware"),
 };
+
+export interface StartupItem {
+  /** Opaque handle for setEnabled. */
+  id: string;
+  name: string;
+  /** "Launch agent", "Run key", "Autostart entry", "User service"… */
+  kind: string;
+  /** "At login", "Keeps running", "Every 1 h"…, when known. */
+  when: string | null;
+  /** Installed for this user only, or for everyone. */
+  scope: "user" | "system";
+  enabled: boolean;
+  command: string | null;
+  /** File path or registry key it's registered in. */
+  location: string;
+  /** Running now; null when we can't tell which process it is. */
+  running: boolean | null;
+  /** Memory (bytes) and processor (% of total) of its processes now, when running. */
+  memory: number | null;
+  cpu: number | null;
+  impact: "high" | "medium" | "low" | null;
+  /** Why it can't be turned on or off here; null when it can. */
+  locked: string | null;
+}
+
+export interface Startup {
+  items: StartupItem[];
+  /** Sources that couldn't be read, and why. */
+  notes: string[];
+  /** The OS has its own startup settings page (macOS, Windows). */
+  settings_page: boolean;
+}
+
+export const startupApi = {
+  /** `loginItems` (macOS): also read classic login items, which asks for Automation permission once. */
+  list: (loginItems = false) => invoke<Startup>("list_startup", { loginItems }),
+  /** Takes effect from the next login. Nothing is stopped or deleted. */
+  setEnabled: (id: string, enabled: boolean, loginItems = false) =>
+    invoke<void>("set_startup_enabled", { id, enabled, loginItems }),
+  openSettings: () => invoke<void>("open_startup_settings"),
+};
