@@ -255,6 +255,38 @@ async fn format_volume(
     blocking(move || format::format(&mount_point, &file_system, &label, &confirm)).await
 }
 
+/// Whether this copy can update itself in place, and why not if it can't.
+#[derive(serde::Serialize)]
+struct UpdateSupport {
+    version: String,
+    enabled: bool,
+    reason: Option<String>,
+}
+
+/// Updates need a release build whose config carries the updater public key.
+/// CI fills the key in for releases only, so development runs and builds made
+/// without it say so instead of offering an update they can't verify.
+#[tauri::command]
+fn update_support(app: tauri::AppHandle) -> UpdateSupport {
+    let version = app.package_info().version.to_string();
+    let has_key = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|k| k.as_str())
+        .is_some_and(|k| !k.trim().is_empty());
+    let reason = if cfg!(debug_assertions) {
+        Some("Development build: updates are only offered to installed releases.")
+    } else if !has_key {
+        Some("This build wasn't signed for updates. Install the latest release once and it will keep itself up to date.")
+    } else {
+        None
+    };
+    UpdateSupport { version, enabled: reason.is_none(), reason: reason.map(str::to_string) }
+}
+
 #[derive(serde::Serialize)]
 struct AlertsView {
     settings: alerts::Settings,
@@ -295,6 +327,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .manage(ProcState::new())
         .setup(|app| {
@@ -330,6 +364,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            update_support,
             list_drives,
             scan_dir,
             scan_progress,

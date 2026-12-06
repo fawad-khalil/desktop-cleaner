@@ -144,6 +144,34 @@ With `"targets": "all"`, Tauri's defaults are `bundle/msi` and `bundle/nsis` on 
   `bundle.windows.certificateThumbprint` or `bundle.windows.signCommand` in `tauri.conf.json` and import the
   certificate in a step before the build.
 
+### Auto-updates
+
+Installed releases update themselves with Tauri's updater plugin. The sidebar footer shows the version and
+**Check for updates**; the app also checks quietly a few seconds after launch and every 6 hours. When a newer
+release exists it shows **Update available** with the release notes and **Install and restart**, which
+downloads the update for the kind of install you have (macOS `.app`; Windows NSIS or MSI; Linux AppImage,
+`.deb` or `.rpm`, the last two asking for your password), verifies its signature and restarts into it.
+Development runs (`npm run tauri dev`) and builds without the updater key say updates are off and why.
+
+How it's wired:
+
+- The app polls `https://github.com/fawad-khalil/desktop-cleaner/releases/latest/download/latest.json`.
+- On release, the version-stamp step turns on `bundle.createUpdaterArtifacts` and writes the public key into
+  `plugins.updater.pubkey` (the repo copy stays empty), so each installer is uploaded with a `.sig`.
+- The publish job reads those `.sig` files and uploads one `latest.json` with an entry per platform and
+  installer kind (`darwin-aarch64-app`, `windows-x86_64-nsis`, `linux-x86_64-deb`, …), before taking the
+  release out of draft.
+
+**One-time setup** (until it's done, releases ship as before, with a warning, and without in-app updates):
+
+1. On your Mac: `npm run tauri signer generate -- -w ~/.tauri/desktopcleaner.key` and choose a password. Back
+   up the key and password: losing either means installed copies can't be updated any more.
+2. In the repo's Settings › Secrets and variables › Actions, add **secrets** `TAURI_SIGNING_PRIVATE_KEY`
+   (contents of `~/.tauri/desktopcleaner.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and a **variable**
+   `TAURI_UPDATER_PUBKEY` (contents of `~/.tauri/desktopcleaner.key.pub`).
+
+Copies installed before the first signed release can't verify updates, so install that release once by hand.
+
 ### Permissions
 
 - **macOS Full Disk Access (recommended, once)**: macOS guards some places with a prompt (Contacts,

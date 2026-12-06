@@ -36,6 +36,8 @@ notify = "8.2.0"
 regex = "1.13.1"
 plist = "1.10.3"
 libc = "0.2.191"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
 blake3 = "1"
 tauri-plugin-notification = "2"
 
