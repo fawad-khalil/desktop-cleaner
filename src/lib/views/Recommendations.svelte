@@ -1,8 +1,8 @@
 <script lang="ts">
   import { downloadDir } from "@tauri-apps/api/path";
   import {
-    api, leftoverApi,
-    type AppInfo, type CacheInfo, type DriveInfo, type FileItem, type Leftover, type ProcSnapshot,
+    api, leftoverApi, startupApi,
+    type AppInfo, type StartupItem, type CacheInfo, type DriveInfo, type FileItem, type Leftover, type ProcSnapshot,
   } from "../api";
   import { bytes, daysSince, mem } from "../format";
   import { nav, type TabId } from "../nav.svelte";
@@ -25,6 +25,7 @@
     procs: ProcSnapshot;
     leftovers: Leftover[];
     oldDownloads: FileItem[];
+    startup: StartupItem[];
   }
 
   let recs = $state<Rec[] | null>(null);
@@ -82,6 +83,13 @@
     if (hog && hog[1].cpu > 50)
       out.push({ level: "medium", title: `${hog[0]} is using ${hog[1].cpu.toFixed(0)}% of the processor`, detail: "If you're not using it right now, it may be stuck or doing background work.", tab: "processes", action: "See what's running" });
 
+    const atLogin = d.startup.filter((i) => i.enabled);
+    const heavy = atLogin.filter((i) => i.impact === "high" || i.impact === "medium");
+    if (heavy.length)
+      out.push({ level: "medium", title: `${heavy.length} startup item${heavy.length > 1 ? "s" : ""} with high or medium impact`, detail: `${heavy.slice(0, 3).map((i) => `${i.name} (${mem(i.memory)})`).join(", ")}${heavy.length > 3 ? "…" : ""} start at login. Turn off the ones you don't need right away to speed up login and free memory.`, tab: "startup", action: "Review startup items" });
+    else if (atLogin.length >= 10)
+      out.push({ level: "info", title: `${atLogin.length} programs start at login`, detail: "Each one adds to login time. Turn off the ones you don't need right away.", tab: "startup", action: "Review startup items" });
+
     if (!out.length) out.push({ level: "info", title: "All looks good", detail: "No issues found right now." });
     const rank = { high: 0, medium: 1, info: 2 };
     return out.sort((a, b) => rank[a.level] - rank[b.level] || (b.gain ?? 0) - (a.gain ?? 0));
@@ -92,12 +100,13 @@
     error = "";
     try {
       const dl = await downloadDir().catch(() => "");
-      const [drives, caches, apps, procs, leftovers, old1, old2] = await Promise.all([
+      const [drives, caches, apps, procs, leftovers, startup, old1, old2] = await Promise.all([
         api.listDrives(), api.listCaches(), api.listApps(), api.listProcesses(), leftoverApi.find(),
+        startupApi.list().then((s) => s.items).catch(() => [] as StartupItem[]),
         dl ? api.largestFiles(dl, null, 3, 500) : Promise.resolve([]),
         dl ? api.largestFiles(dl, null, 4, 500) : Promise.resolve([]),
       ]);
-      recs = build({ drives, caches, apps, procs, leftovers, oldDownloads: [...old1, ...old2] });
+      recs = build({ drives, caches, apps, procs, leftovers, oldDownloads: [...old1, ...old2], startup });
     } catch (e) {
       error = String(e);
     } finally {
@@ -114,7 +123,7 @@
 
 <header>
   <h1>Recommendations</h1>
-  <p class="muted">Suggestions based on your drives, caches, update leftovers, downloads, applications and running processes.</p>
+  <p class="muted">Suggestions based on your drives, caches, update leftovers, downloads, applications, startup items and running processes.</p>
 </header>
 <CleanedStats />
 {#if error}<p class="error">{error}</p>{/if}
