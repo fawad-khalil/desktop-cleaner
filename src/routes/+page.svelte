@@ -1,6 +1,7 @@
 <script lang="ts">
   import Disk from "$lib/views/Disk.svelte";
   import Cleanup from "$lib/views/Cleanup.svelte";
+  import Duplicates from "$lib/views/Duplicates.svelte";
   import Processes from "$lib/views/Processes.svelte";
   import Caches from "$lib/views/Caches.svelte";
   import Apps from "$lib/views/Apps.svelte";
@@ -21,6 +22,7 @@
   const tabs = [
     { id: "disk", label: "Disk", icon: "◔", view: Disk },
     { id: "cleanup", label: "Cleanup", icon: "✦", view: Cleanup },
+    { id: "duplicates", label: "Duplicates", icon: "⧉", view: Duplicates },
     { id: "processes", label: "Processes", icon: "▤", view: Processes },
     { id: "caches", label: "Caches", icon: "◫", view: Caches },
     { id: "apps", label: "Apps", icon: "▦", view: Apps },

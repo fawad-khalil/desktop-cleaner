@@ -364,3 +364,43 @@ export const startupApi = {
     invoke<void>("set_startup_enabled", { id, enabled, loginItems }),
   openSettings: () => invoke<void>("open_startup_settings"),
 };
+
+export interface DupFile {
+  path: string;
+  /** Last modified (epoch seconds). */
+  modified: number | null;
+}
+
+export interface DupGroup {
+  /** Size of each copy. */
+  size: number;
+  /** Oldest first. */
+  files: DupFile[];
+  /** Space freed by keeping one copy. */
+  wasted: number;
+}
+
+export interface DupReport {
+  path: string;
+  min_size: number;
+  groups: DupGroup[];
+  wasted: number;
+  /** Groups found beyond those returned. */
+  more_groups: number;
+  candidates: number;
+  unreadable: number;
+  indexed_at: number;
+}
+
+export interface DupRemoval {
+  keep: string;
+  remove: string[];
+}
+
+export const duplicatesApi = {
+  /** Uses (and refreshes) the Disk index for `path`, scanning it first if there's none. */
+  find: (path: string, minSize: number) => invoke<DupReport>("find_duplicates", { path, minSize }),
+  progress: () => invoke<{ done: number; total: number }>("duplicates_progress"),
+  /** Moves copies to the Recycle Bin / Trash, each only if its kept copy is still identical. */
+  trash: (sets: DupRemoval[]) => invoke<CleanResult>("trash_duplicates", { sets }),
+};
