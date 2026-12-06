@@ -13,6 +13,7 @@ mod processes;
 mod safety;
 mod search;
 mod smart;
+mod startup;
 mod stats;
 mod uninstall;
 mod watch;
@@ -189,6 +190,26 @@ async fn get_hardware() -> Result<hardware::Hardware, String> {
     blocking(|| Ok(hardware::read())).await
 }
 
+/// Programs that start at login, with what each uses now. `login_items`
+/// (macOS) also reads classic login items via System Events.
+#[tauri::command]
+async fn list_startup(app: tauri::AppHandle, login_items: Option<bool>) -> Result<startup::Startup, String> {
+    let li = login_items.unwrap_or(false);
+    blocking(move || Ok(startup::list(&app.state::<ProcState>(), li))).await
+}
+
+/// Turns a startup item on or off from the next login. Nothing is stopped
+/// or deleted.
+#[tauri::command]
+async fn set_startup_enabled(id: String, enabled: bool, login_items: Option<bool>) -> Result<(), String> {
+    blocking(move || startup::set_enabled(&id, enabled, login_items.unwrap_or(false))).await
+}
+
+#[tauri::command]
+fn open_startup_settings() -> Result<(), String> {
+    startup::open_settings().map_err(|e| e.to_string())
+}
+
 /// Space freed this session and all time, with recent cleanups.
 #[tauri::command]
 fn cleaning_stats() -> stats::Summary {
@@ -246,6 +267,7 @@ pub fn run() {
             if let Ok(dir) = app.path().app_local_data_dir() {
                 stats::set_file(dir.join("cleaning-stats.json"));
                 health::STATE.set_history_file(dir.join("battery-history.json"));
+                startup::set_store(dir.join("startup-removed-login-items.json"));
             }
             let handle = app.handle().clone();
             watch::start(move |root| {
@@ -276,6 +298,9 @@ pub fn run() {
             cleaning_stats,
             get_health,
             get_hardware,
+            list_startup,
+            set_startup_enabled,
+            open_startup_settings,
             check_path,
             find_leftovers,
             open_system_cleanup,

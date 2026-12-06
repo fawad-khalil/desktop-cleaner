@@ -22,6 +22,12 @@ Rust + Tauri v2 and a SvelteKit (TypeScript) frontend.
 - **Caches**: sizes of browser, developer-tool, app and OS caches.
 - **Apps**: installed apps with size and last-used date, multi-column sorting, and Remove (to the Trash on
   macOS, the app's uninstaller on Windows, the package-manager command on Linux).
+- **Startup**: programs that start at login, with what each uses right now (memory, processor and the same
+  impact rating as What's running) and a switch to turn it off or on from the next login. Covers launch agents
+  and daemons plus, once you allow it, login items on macOS; Run keys, Startup folders and Store apps' startup
+  tasks on Windows (the same switch Task Manager uses); XDG autostart entries and systemd user services on Linux.
+  Nothing is deleted or stopped, and items installed for all users that need admin rights to change are shown
+  as locked, with the reason.
 - **Recommendations**: rule-based suggestions linking to the tab that acts on them.
 - **Health**: CPU/GPU/storage temperatures, fans, GPU load, battery health, cycles, condition and power,
   power adapter and system draw, SMART status, per-app power use, a daily battery-health trend with an
