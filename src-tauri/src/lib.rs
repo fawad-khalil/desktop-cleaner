@@ -1,3 +1,4 @@
+mod alerts;
 mod apps;
 mod caches;
 mod cleanup;
@@ -13,11 +14,12 @@ mod safety;
 mod search;
 mod smart;
 mod stats;
+mod tray;
 mod uninstall;
 mod watch;
 
 use processes::ProcState;
-use tauri::{Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Runs blocking work off the main thread and flattens errors to strings
 /// for the frontend.
@@ -206,11 +208,47 @@ async fn format_volume(
     blocking(move || format::format(&mount_point, &file_system, &label, &confirm)).await
 }
 
+#[derive(serde::Serialize)]
+struct AlertsView {
+    settings: alerts::Settings,
+    recent: Vec<alerts::Alert>,
+    /// Whether the tray icon exists (closing the window then keeps the app
+    /// running there).
+    tray: bool,
+}
+
+/// Background alert settings and the alerts raised this session.
+#[tauri::command]
+fn get_alerts() -> AlertsView {
+    AlertsView { settings: alerts::settings(), recent: alerts::recent(), tray: tray::ready() }
+}
+
+#[tauri::command]
+fn set_alert_settings(app: AppHandle, settings: alerts::Settings) {
+    alerts::set_settings(settings);
+    tray::sync_pause(&app);
+}
+
+/// Sends a sample notification, to check they reach the desktop.
+#[tauri::command]
+fn test_alert(app: AppHandle) {
+    let a = alerts::test_alert();
+    notify(&app, &a);
+}
+
+/// Shows a desktop notification and tells the window.
+fn notify(app: &AppHandle, a: &alerts::Alert) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder().title(&a.title).body(&a.body).show();
+    let _ = app.emit("alert", a);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(ProcState::new())
         .setup(|app| {
             let store = app.path().app_local_data_dir().ok().map(|d| d.join("index"));
@@ -220,12 +258,28 @@ pub fn run() {
             if let Ok(dir) = app.path().app_local_data_dir() {
                 stats::set_file(dir.join("cleaning-stats.json"));
                 health::STATE.set_history_file(dir.join("battery-history.json"));
+                alerts::set_file(dir.join("alerts.json"));
             }
+            if let Err(e) = tray::create(app.handle()) {
+                eprintln!("No tray icon ({e}); closing the window will quit the app.");
+            }
+            let alert_handle = app.handle().clone();
+            alerts::start(move |a| notify(&alert_handle, a));
             let handle = app.handle().clone();
             watch::start(move |root| {
                 let _ = handle.emit("index-changed", root.to_string());
             }, store);
             Ok(())
+        })
+        // With a tray icon, closing the window hides it so alerts keep
+        // running; Quit is in the tray menu.
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if tray::ready() && alerts::settings().run_in_background {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             list_drives,
@@ -251,8 +305,18 @@ pub fn run() {
             find_leftovers,
             open_system_cleanup,
             list_format_volumes,
-            format_volume
+            format_volume,
+            get_alerts,
+            set_alert_settings,
+            test_alert
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _e| {
+            // macOS: clicking the Dock icon brings a hidden window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _e {
+                tray::show_main(_app, None);
+            }
+        });
 }

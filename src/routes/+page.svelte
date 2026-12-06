@@ -8,6 +8,8 @@
   import Drives from "$lib/views/Drives.svelte";
   import Health from "$lib/views/Health.svelte";
   import Hardware from "$lib/views/Hardware.svelte";
+  import Alerts from "$lib/views/Alerts.svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { nav, type TabId } from "$lib/nav.svelte";
   import { cleaning, refreshCleaningStats } from "$lib/stats.svelte";
   import { bytes } from "$lib/format";
@@ -24,6 +26,7 @@
     { id: "health", label: "Health", icon: "♥", view: Health },
     { id: "hardware", label: "Hardware", icon: "▣", view: Hardware },
     { id: "drives", label: "Drives", icon: "⛁", view: Drives },
+    { id: "alerts", label: "Alerts", icon: "◉", view: Alerts },
   ] as const satisfies readonly { id: TabId; label: string; icon: string; view: unknown }[];
 
   const active = $derived(nav.tab);
@@ -34,6 +37,14 @@
 
   $effect(() => {
     refreshCleaningStats();
+  });
+
+  // The tray menu opens the window at a screen.
+  $effect(() => {
+    const un = listen<TabId>("navigate", (e) => {
+      if (tabs.some((t) => t.id === e.payload)) nav.tab = e.payload;
+    });
+    return () => void un.then((f) => f());
   });
 
   function go(id: TabId) {
