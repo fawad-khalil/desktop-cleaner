@@ -3,6 +3,7 @@ mod apps;
 mod caches;
 mod cleanup;
 mod disk;
+mod duplicates;
 mod format;
 mod hardware;
 mod health;
@@ -148,6 +149,31 @@ async fn cleanup_preview(targets: Vec<cleanup::Target>) -> Result<cleanup::Previ
 async fn cleanup_execute(paths: Vec<String>) -> Result<cleanup::CleanResult, String> {
     blocking(move || {
         let r = cleanup::execute(paths);
+        stats::record("cleanup", r.freed, r.moved as u64);
+        Ok(r)
+    })
+    .await
+}
+
+/// Files with identical content under `path` (at least `min_size` bytes),
+/// found from the Disk index.
+#[tauri::command]
+async fn find_duplicates(path: String, min_size: Option<u64>) -> Result<duplicates::Report, String> {
+    blocking(move || duplicates::find(&path, min_size.unwrap_or(0))).await
+}
+
+/// Bytes hashed so far by the duplicate search in progress.
+#[tauri::command]
+fn duplicates_progress() -> duplicates::Progress {
+    duplicates::progress()
+}
+
+/// Moves extra copies to the Recycle Bin / Trash, each only after checking
+/// that the copy kept for it is still identical.
+#[tauri::command]
+async fn trash_duplicates(sets: Vec<duplicates::Removal>) -> Result<cleanup::CleanResult, String> {
+    blocking(move || {
+        let r = duplicates::trash_copies(sets);
         stats::record("cleanup", r.freed, r.moved as u64);
         Ok(r)
     })
@@ -320,6 +346,9 @@ pub fn run() {
             remove_app,
             cleanup_preview,
             cleanup_execute,
+            find_duplicates,
+            duplicates_progress,
+            trash_duplicates,
             cleaning_stats,
             get_health,
             get_hardware,

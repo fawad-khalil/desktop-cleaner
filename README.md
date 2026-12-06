@@ -12,6 +12,11 @@ Rust + Tauri v2 and a SvelteKit (TypeScript) frontend.
 - **Cleanup**: one card for caches, temporary files and old files (by last use and size) with Select all,
   plus update leftovers; "Show selected" lists exactly what that covers, then the chosen items go to the
   Recycle Bin / Trash.
+- **Duplicates**: files of at least 1 MB (or a larger minimum) with exactly the same content in a chosen folder,
+  found from the disk index's sizes, then a hash of each file's start and end, then a full BLAKE3 hash. Keep
+  one copy per set (the oldest by default) and move the rest to the Trash; each is compared byte for byte with
+  the copy kept just before it is moved. Hard links, system files, app bundles, `.git` and `node_modules` are
+  never offered.
 - **What's running**: apps and background tasks grouped by app, with impact, memory, processor, who started
   them, internet speed per app (macOS) and a confirmed Quit; an Advanced view keeps the raw process tree.
 - **Caches**: sizes of browser, developer-tool, app and OS caches.
