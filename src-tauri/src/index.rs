@@ -574,6 +574,45 @@ pub struct Refreshed {
     pub method: Method,
 }
 
+/// Smallest file the index tracks one by one; smaller files only count
+/// towards their folder's totals.
+pub const MIN_TRACKED_FILE: u64 = KEEP_MIN;
+
+/// Files the index tracks one by one under `path` (each at least
+/// [`MIN_TRACKED_FILE`]), with their sizes when last indexed.
+pub struct TrackedFiles {
+    pub files: Vec<(PathBuf, u64)>,
+    /// Folders where the index kept only the largest `MAX_FILES_KEPT`
+    /// files: anyone needing every big file must list these again.
+    pub capped: Vec<PathBuf>,
+}
+
+/// The files the index tracks under `path`, loading the saved index if
+/// needed. `None` when no index covers `path`.
+pub fn tracked_files(path: &Path) -> Option<TrackedFiles> {
+    lookup(path)?;
+    fn collect(n: &Node, at: &Path, out: &mut TrackedFiles) {
+        let mut kept = 0;
+        for c in &n.children {
+            let p = at.join(&c.name);
+            if c.is_dir {
+                collect(c, &p, out);
+            } else {
+                kept += 1;
+                out.files.push((p, c.own.size));
+            }
+        }
+        if kept >= MAX_FILES_KEPT {
+            out.capped.push(at.to_path_buf());
+        }
+    }
+    let g = TREES.lock().ok()?;
+    let node = g.iter().rev().find_map(|t| t.node.find(path.strip_prefix(&t.root).ok()?))?;
+    let mut out = TrackedFiles { files: Vec::new(), capped: Vec::new() };
+    collect(node, path, &mut out);
+    Some(out)
+}
+
 /// Brings the index containing `path` up to date and returns `path`.
 pub fn refresh_index(path: &str) -> anyhow::Result<Refreshed> {
     let path = PathBuf::from(path);
