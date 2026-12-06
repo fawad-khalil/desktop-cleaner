@@ -36,5 +36,13 @@
     },
     "copyright": "Copyright (c) 2026 Fawad Khalil",
     "license": "MIT"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/fawad-khalil/desktop-cleaner/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

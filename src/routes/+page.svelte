@@ -12,6 +12,7 @@
   import { cleaning, refreshCleaningStats } from "$lib/stats.svelte";
   import { bytes } from "$lib/format";
   import FullDiskAccess from "$lib/FullDiskAccess.svelte";
+  import Updater from "$lib/Updater.svelte";
   import "../app.css";
 
   const tabs = [
@@ -53,12 +54,15 @@
         <span class="icon">{t.icon}</span>{t.label}
       </button>
     {/each}
-    {#if cleaning.stats}
-      <div class="freed" title="Space freed by moving items to the Trash">
-        <span>Freed this session</span><strong>{bytes(cleaning.stats.session_bytes)}</strong>
-        <span>All time</span><strong>{bytes(cleaning.stats.total_bytes)}</strong>
-      </div>
-    {/if}
+    <div class="foot">
+      {#if cleaning.stats}
+        <div class="freed" title="Space freed by moving items to the Trash">
+          <span>Freed this session</span><strong>{bytes(cleaning.stats.session_bytes)}</strong>
+          <span>All time</span><strong>{bytes(cleaning.stats.total_bytes)}</strong>
+        </div>
+      {/if}
+      <Updater />
+    </div>
   </nav>
   <main>
     <FullDiskAccess />
@@ -73,8 +77,9 @@
 </div>
 
 <style>
+  .foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
   .freed {
-    margin-top: auto; padding: 12px 10px 4px; border-top: 1px solid #ffffff1a;
+    padding: 12px 10px 4px; border-top: 1px solid #ffffff1a;
     display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; font-size: 12px; color: var(--nav-text);
   }
   .freed strong { color: #fff; text-align: right; font-variant-numeric: tabular-nums; }

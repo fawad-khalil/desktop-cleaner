@@ -128,7 +128,15 @@ export interface RemoveOutcome {
   command: string | null;
 }
 
+/** Whether this copy can update itself, and why not if it can't. */
+export interface UpdateSupport {
+  version: string;
+  enabled: boolean;
+  reason: string | null;
+}
+
 export const api = {
+  updateSupport: () => invoke<UpdateSupport>("update_support"),
   listDrives: () => invoke<DriveInfo[]>("list_drives"),
   /** Folders inside the last scan are answered from memory unless `fresh`. */
   scanDir: (path: string, fresh = false) => invoke<ScanResult>("scan_dir", { path, fresh }),
