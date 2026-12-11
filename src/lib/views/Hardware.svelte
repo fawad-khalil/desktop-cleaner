@@ -1,6 +1,8 @@
 <script lang="ts">
   import { hardwareApi, type Hardware, type DiskHealth } from "../api";
   import { bytes, mem } from "../format";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   let hw = $state<Hardware | null>(null);
   let error = $state("");
@@ -19,6 +21,28 @@
   const tone = (v: string | null | undefined) =>
     v === "Good" || v === "Normal" ? "good" : v === "Watch" || v === "Elevated" ? "watch" : v ? "bad" : "";
   const n = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString());
+  type Cache = Hardware["caches"][number];
+  type Module = Hardware["memory"]["modules"][number];
+  // Keep the order the OS reports (L1 → L3, slot order) until a header is clicked.
+  const cacheSort = new Sorter<Cache>(
+    {
+      name: { value: (c) => [c.level, c.kind] },
+      size: { value: (c) => c.size_bytes, first: -1 },
+      count: { value: (c) => c.count, first: -1 },
+      scope: { value: (c) => c.scope },
+    },
+    [],
+  );
+  const moduleSort = new Sorter<Module>(
+    {
+      slot: { value: (m) => m.slot },
+      size: { value: (m) => m.size_bytes, first: -1 },
+      kind: { value: (m) => m.kind },
+      speed: { value: (m) => m.speed_mts || null, first: -1 },
+      maker: { value: (m) => m.manufacturer },
+    },
+    [],
+  );
   const cacheName = (level: number, kind: string) =>
     `L${level}${kind === "Data" ? " data" : kind === "Instruction" ? " instruction" : ""}`;
   const ghz = (mhz: number) => (mhz >= 1000 ? `${(mhz / 1000).toFixed(2)} GHz` : `${mhz} MHz`);
@@ -74,9 +98,14 @@
       <h3>Processor caches</h3>
       {#if hw.caches.length}
         <table>
-          <thead><tr><th>Cache</th><th>Size</th><th>How many</th><th>Shared by</th></tr></thead>
+          <thead><tr>
+            <SortTh sorter={cacheSort} col="name">Cache</SortTh>
+            <SortTh sorter={cacheSort} col="size">Size</SortTh>
+            <SortTh sorter={cacheSort} col="count">How many</SortTh>
+            <SortTh sorter={cacheSort} col="scope">Shared by</SortTh>
+          </tr></thead>
           <tbody>
-            {#each hw.caches as c}
+            {#each cacheSort.sort(hw.caches) as c}
               <tr>
                 <td>{cacheName(c.level, c.kind)}</td>
                 <td>{mem(c.size_bytes)}</td>
@@ -106,7 +135,13 @@
       {#each hw.memory.concerns as c}<p class="concern">{c}</p>{/each}
       {#if hw.memory.modules.length}
         <table>
-          <thead><tr><th>Module</th><th>Size</th><th>Type</th><th>Speed</th><th>Maker</th></tr></thead>
+          <thead><tr>
+            <SortTh sorter={moduleSort} col="slot">Module</SortTh>
+            <SortTh sorter={moduleSort} col="size">Size</SortTh>
+            <SortTh sorter={moduleSort} col="kind">Type</SortTh>
+            <SortTh sorter={moduleSort} col="speed">Speed</SortTh>
+            <SortTh sorter={moduleSort} col="maker">Maker</SortTh>
+          </tr></thead>
           <tbody>
             {#each hw.memory.modules as md, i}
               <tr>
@@ -212,7 +247,7 @@
   .fill.warm { background: #f5a524bb; }
   .fill.hot { background: var(--danger); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
-  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--border); }
+  table :global(th) { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--border); }
   td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--border); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 6px 0; font-size: 13px; }
   dl.cols { grid-template-columns: repeat(auto-fill, minmax(130px, auto) minmax(160px, 1fr)); }

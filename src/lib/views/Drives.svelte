@@ -1,9 +1,23 @@
 <script lang="ts">
   import { formatApi, type Volume } from "../api";
   import { bytes } from "../format";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   let volumes = $state<Volume[]>([]);
   let error = $state("");
+  // Keep the OS's mount order until a header is clicked.
+  const sorter = new Sorter<Volume>(
+    {
+      mount: { value: (v) => v.mount_point },
+      device: { value: (v) => v.device || null },
+      fs: { value: (v) => v.file_system },
+      removable: { value: (v) => v.removable, first: -1 },
+      total: { value: (v) => v.total, first: -1 },
+    },
+    [],
+  );
+  const rows = $derived(sorter.sort(volumes));
   let target = $state<Volume | null>(null);
   let fs = $state("");
   let label = $state("");
@@ -55,10 +69,17 @@
 <div class="card">
   <table>
     <thead>
-      <tr><th>Drive</th><th>Device / label</th><th>File system</th><th>Removable</th><th class="num">Size</th><th></th></tr>
+      <tr>
+        <SortTh {sorter} col="mount">Drive</SortTh>
+        <SortTh {sorter} col="device">Device / label</SortTh>
+        <SortTh {sorter} col="fs">File system</SortTh>
+        <SortTh {sorter} col="removable">Removable</SortTh>
+        <SortTh {sorter} col="total" num>Size</SortTh>
+        <th></th>
+      </tr>
     </thead>
     <tbody>
-      {#each volumes as v}
+      {#each rows as v}
         <tr>
           <td><code>{v.mount_point}</code></td>
           <td>{v.device || "—"}</td>

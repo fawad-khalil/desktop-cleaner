@@ -1,6 +1,8 @@
 <script lang="ts">
   import { bytes, since } from "./format";
-  import { cleaning, refreshCleaningStats } from "./stats.svelte";
+  import { cleaning, refreshCleaningStats, type CleanEvent } from "./stats.svelte";
+  import { Sorter } from "./sort.svelte";
+  import SortTh from "./SortTh.svelte";
 
   let { history = false }: { history?: boolean } = $props();
   let showHistory = $state(false);
@@ -10,6 +12,17 @@
   });
 
   const s = $derived(cleaning.stats);
+  // Newest first until a header is clicked.
+  const sorter = new Sorter<CleanEvent>(
+    {
+      at: { value: (e) => e.at, first: -1 },
+      kind: { value: (e) => (e.kind === "app" ? "App removed" : "Cleanup") },
+      items: { value: (e) => e.items, first: -1 },
+      bytes: { value: (e) => e.bytes, first: -1 },
+    },
+    [],
+  );
+  const events = $derived(s ? sorter.sort(s.history) : []);
   const date = (secs: number) => new Date(secs * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 </script>
 
@@ -35,9 +48,14 @@
     {#if showHistory}
       <div class="card">
         <table>
-          <thead><tr><th>When</th><th>What</th><th class="num">Items</th><th class="num">Freed</th></tr></thead>
+          <thead><tr>
+            <SortTh {sorter} col="at">When</SortTh>
+            <SortTh {sorter} col="kind">What</SortTh>
+            <SortTh {sorter} col="items" num>Items</SortTh>
+            <SortTh {sorter} col="bytes" num>Freed</SortTh>
+          </tr></thead>
           <tbody>
-            {#each s.history as e}
+            {#each events as e}
               <tr>
                 <td title={new Date(e.at * 1000).toLocaleString()}>{since(e.at)}</td>
                 <td>{e.kind === "app" ? "App removed" : "Cleanup"}</td>

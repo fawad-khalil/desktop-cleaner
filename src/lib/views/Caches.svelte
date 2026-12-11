@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api, type CacheInfo } from "../api";
   import { bytes } from "../format";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
   import Pie, { type Slice } from "../Pie.svelte";
 
   let caches = $state<CacheInfo[] | null>(null);
@@ -12,6 +14,18 @@
   }
   $effect(load);
 
+  const sorter = new Sorter<CacheInfo>(
+    {
+      name: { value: (c) => c.name },
+      group: { value: (c) => c.group },
+      path: { value: (c) => c.path },
+      // Unmeasured (needs Full Disk Access) sorts last, not as 0.
+      files: { value: (c) => (c.needs_access ? null : c.files), first: -1 },
+      size: { value: (c) => (c.needs_access ? null : c.size), first: -1 },
+    },
+    { col: "size", dir: -1 },
+  );
+  const rows = $derived(sorter.sort(caches ?? []));
   const total = $derived((caches ?? []).reduce((a, c) => a + c.size, 0));
   const byGroup = $derived.by<Slice[]>(() => {
     const m = new Map<string, number>();
@@ -38,9 +52,15 @@
   </div>
   <div class="card">
     <table>
-      <thead><tr><th>Cache</th><th>Group</th><th>Path</th><th class="num">Files</th><th class="num">Size</th></tr></thead>
+      <thead><tr>
+        <SortTh {sorter} col="name">Cache</SortTh>
+        <SortTh {sorter} col="group">Group</SortTh>
+        <SortTh {sorter} col="path">Path</SortTh>
+        <SortTh {sorter} col="files" num>Files</SortTh>
+        <SortTh {sorter} col="size" num>Size</SortTh>
+      </tr></thead>
       <tbody>
-        {#each caches as c}
+        {#each rows as c}
           <tr>
             <td>{c.name}</td>
             <td>{c.group}</td>

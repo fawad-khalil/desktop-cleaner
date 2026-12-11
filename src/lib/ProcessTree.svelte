@@ -3,6 +3,8 @@
   // flat list, with raw numbers.
   import type { ProcInfo, ProcSnapshot } from "./api";
   import { mem } from "./format";
+  import { Sorter } from "./sort.svelte";
+  import SortTh from "./SortTh.svelte";
 
   interface Node {
     key: string;
@@ -21,7 +23,18 @@
   let { snap }: { snap: ProcSnapshot } = $props();
 
   let mode = $state<"tree" | "name" | "flat">("tree");
-  let sortKey = $state<"memory" | "cpu" | "connections" | "io" | "label">("memory");
+  const sorter = new Sorter<Node>(
+    {
+      label: { value: (n) => n.label },
+      pid: { value: (n) => n.pid },
+      count: { value: (n) => n.count, first: -1 },
+      cpu: { value: (n) => n.cpu, first: -1 },
+      memory: { value: (n) => n.memory, first: -1 },
+      io: { value: (n) => n.io, first: -1 },
+      connections: { value: (n) => [n.connections, n.listening], first: -1 },
+    },
+    { col: "memory", dir: -1 },
+  );
   let filter = $state("");
   let expanded = $state<Set<string>>(new Set());
 
@@ -38,9 +51,10 @@
     n.connections += c.connections; n.listening += c.listening;
   }
 
-  function sortNodes(nodes: Node[]): Node[] {
-    nodes.sort((a, b) => (sortKey === "label" ? a.label.localeCompare(b.label) : b[sortKey] - a[sortKey]));
-    for (const n of nodes) sortNodes(n.children);
+  /** Sorts each level of the tree by the column headers. */
+  function sortNodes(nodes: Node[], cmp = sorter.compare): Node[] {
+    nodes.sort(cmp);
+    for (const n of nodes) sortNodes(n.children, cmp);
     return nodes;
   }
 
@@ -122,23 +136,22 @@
     <button class:on={mode === "flat"} onclick={() => (mode = "flat")}>Flat</button>
   </div>
   <input placeholder="Filter by name…" bind:value={filter} />
-  <span class="muted">Sort:</span>
-  <select bind:value={sortKey}>
-    <option value="memory">Memory</option>
-    <option value="cpu">CPU</option>
-    <option value="connections">Network connections</option>
-    <option value="io">Disk I/O</option>
-    <option value="label">Name</option>
-  </select>
+  {#if sorter.keys.length > 1}
+    <button class="link" onclick={() => sorter.clearExtra()}>Clear extra sorting</button>
+  {/if}
 </div>
 
 <div class="card">
   <table>
     <thead>
       <tr>
-        <th>Name</th><th class="num">PID</th><th class="num">Procs</th><th class="num">CPU</th><th class="num">Memory</th>
-        <th class="num" title="Disk bytes read + written in the last 2 s">Disk I/O</th>
-        <th class="num" title="Established TCP connections (listening/UDP sockets)">Net conns</th>
+        <SortTh {sorter} col="label">Name</SortTh>
+        <SortTh {sorter} col="pid" num>PID</SortTh>
+        <SortTh {sorter} col="count" num>Procs</SortTh>
+        <SortTh {sorter} col="cpu" num>CPU</SortTh>
+        <SortTh {sorter} col="memory" num>Memory</SortTh>
+        <SortTh {sorter} col="io" num title="Disk bytes read + written in the last 2 s">Disk I/O</SortTh>
+        <SortTh {sorter} col="connections" num title="Established TCP connections (listening/UDP sockets)">Net conns</SortTh>
       </tr>
     </thead>
     <tbody>

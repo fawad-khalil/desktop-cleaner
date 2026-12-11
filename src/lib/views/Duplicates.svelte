@@ -1,9 +1,11 @@
 <script lang="ts">
   import { homeDir } from "@tauri-apps/api/path";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { duplicatesApi, type CleanResult, type DupGroup, type DupReport } from "../api";
+  import { duplicatesApi, type CleanResult, type DupFile, type DupGroup, type DupReport } from "../api";
   import { ago, bytes, since } from "../format";
   import { refreshCleaningStats } from "../stats.svelte";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   const PAGE = 100;
   const trashName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
@@ -124,6 +126,19 @@
   }
 
   const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+  // One sort for the copies in every set; oldest first until a header is clicked.
+  type CopyRow = { f: DupFile; g: DupGroup };
+  const copySort = new Sorter<CopyRow>(
+    {
+      keep: { value: (r) => keep[groupKey(r.g)] === r.f.path, first: -1 },
+      remove: { value: (r) => picked.has(r.f.path), first: -1 },
+      path: { value: (r) => r.f.path },
+      modified: { value: (r) => r.f.modified, first: -1 },
+    },
+    [],
+  );
+  const copies = (g: DupGroup) => copySort.sort(g.files.map((f) => ({ f, g })));
 </script>
 
 <header>
@@ -195,9 +210,14 @@
           <span class="muted">{g.files.length} copies × {bytes(g.size)} · {bytes(g.wasted)} extra</span>
         </div>
         <table>
-          <thead><tr><th>Keep</th><th>Remove</th><th>Path</th><th class="num">Modified</th></tr></thead>
+          <thead><tr>
+            <SortTh sorter={copySort} col="keep">Keep</SortTh>
+            <SortTh sorter={copySort} col="remove">Remove</SortTh>
+            <SortTh sorter={copySort} col="path">Path</SortTh>
+            <SortTh sorter={copySort} col="modified" num>Modified</SortTh>
+          </tr></thead>
           <tbody>
-            {#each g.files as f (f.path)}
+            {#each copies(g) as { f } (f.path)}
               {@const kept = keep[groupKey(g)] === f.path}
               <tr class:kept>
                 <td><input type="radio" name={groupKey(g)} checked={kept} onchange={() => setKeep(g, f.path)} /></td>

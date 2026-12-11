@@ -4,6 +4,8 @@
   import { nav } from "../nav.svelte";
   import SearchBox from "../SearchBox.svelte";
   import { emptySearch, matcher } from "../search";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   const isMac = navigator.userAgent.includes("Mac");
   const isWin = navigator.userAgent.includes("Windows");
@@ -59,16 +61,25 @@
 
   const rank = { high: 3, medium: 2, low: 1 } as const;
   const items = $derived(data?.items ?? []);
+  const sorter = new Sorter<StartupItem>(
+    {
+      // Until a header is clicked: on first, then heaviest, then by name.
+      default: { value: (i) => [-Number(i.enabled), -(i.impact ? rank[i.impact] : 0), -(i.memory ?? 0), i.name] },
+      enabled: { value: (i) => i.enabled, first: -1 },
+      name: { value: (i) => i.name },
+      impact: { value: (i) => (i.impact ? rank[i.impact] : null), first: -1 },
+      memory: { value: (i) => (i.running ? i.memory : null), first: -1 },
+      cpu: { value: (i) => (i.running ? i.cpu : null), first: -1 },
+      scope: { value: (i) => (i.scope === "user" ? "You" : "All users") },
+    },
+    { col: "default", dir: 1 },
+  );
   const rows = $derived(
-    items
-      .filter((i) => show === "all" || (show === "on") === i.enabled)
-      .filter((i) => !match.test || match.test([i.name, i.kind, i.command ?? "", i.location].join(" ")))
-      .sort((a, b) =>
-        Number(b.enabled) - Number(a.enabled) ||
-        (b.impact ? rank[b.impact] : 0) - (a.impact ? rank[a.impact] : 0) ||
-        (b.memory ?? 0) - (a.memory ?? 0) ||
-        a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-      ),
+    sorter.sort(
+      items
+        .filter((i) => show === "all" || (show === "on") === i.enabled)
+        .filter((i) => !match.test || match.test([i.name, i.kind, i.command ?? "", i.location].join(" "))),
+    ),
   );
   const on = $derived(items.filter((i) => i.enabled));
   const running = $derived(on.filter((i) => i.running));
@@ -130,12 +141,12 @@
       <table>
         <thead>
           <tr>
-            <th>Starts at login</th>
-            <th>Name</th>
-            <th>Impact</th>
-            <th class="num">Memory now</th>
-            <th class="num">Processor now</th>
-            <th>For</th>
+            <SortTh {sorter} col="enabled">Starts at login</SortTh>
+            <SortTh {sorter} col="name">Name</SortTh>
+            <SortTh {sorter} col="impact">Impact</SortTh>
+            <SortTh {sorter} col="memory" num>Memory now</SortTh>
+            <SortTh {sorter} col="cpu" num>Processor now</SortTh>
+            <SortTh {sorter} col="scope">For</SortTh>
           </tr>
         </thead>
         <tbody>

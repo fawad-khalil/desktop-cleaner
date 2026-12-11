@@ -3,6 +3,8 @@
   import { api, type ProcInfo, type ProcSnapshot } from "../api";
   import { bytes, mem, palette, pct } from "../format";
   import ProcessTree from "../ProcessTree.svelte";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   type Kind = ProcInfo["kind"];
   type Level = "High" | "Medium" | "Low";
@@ -34,7 +36,6 @@
   let error = $state("");
   let notice = $state("");
   let view = $state<"simple" | "advanced">("simple");
-  let sortKey = $state<"impact" | "memory" | "cpu" | "power" | "net" | "name">("impact");
   let filter = $state("");
   let showSystem = $state(false);
   let expanded = $state<Set<string>>(new Set());
@@ -74,6 +75,19 @@
 
   const cpuLevel = (cpu: number): Level => (cpu >= 25 ? "High" : cpu >= 5 ? "Medium" : "Low");
   const rank: Record<Level, number> = { High: 3, Medium: 2, Low: 1 };
+
+  const sorter = new Sorter<AppGroup>(
+    {
+      name: { value: (g) => g.name },
+      startedBy: { value: (g) => g.startedBy[0] },
+      impact: { value: (g) => [rank[g.impact], g.memory], first: -1 },
+      memory: { value: (g) => g.memory, first: -1 },
+      cpu: { value: (g) => g.cpu, first: -1 },
+      power: { value: (g) => g.power, first: -1 },
+      net: { value: (g) => [g.rxRate + g.txRate, g.rx + g.tx, g.connections], first: -1 },
+    },
+    { col: "impact", dir: -1 },
+  );
 
   const isMac = navigator.userAgent.includes("Mac");
 
@@ -148,15 +162,7 @@
   function sorted(list: AppGroup[]) {
     const f = filter.toLowerCase();
     const out = f ? list.filter((g) => g.name.toLowerCase().includes(f) || g.procs.some((p) => p.name.toLowerCase().includes(f))) : [...list];
-    const by = {
-      impact: (a: AppGroup, b: AppGroup) => rank[b.impact] - rank[a.impact] || b.memory - a.memory,
-      memory: (a: AppGroup, b: AppGroup) => b.memory - a.memory,
-      cpu: (a: AppGroup, b: AppGroup) => b.cpu - a.cpu,
-      power: (a: AppGroup, b: AppGroup) => (b.power ?? -1) - (a.power ?? -1),
-      net: (a: AppGroup, b: AppGroup) => b.rxRate + b.txRate - (a.rxRate + a.txRate) || b.rx + b.tx - (a.rx + a.tx) || b.connections - a.connections,
-      name: (a: AppGroup, b: AppGroup) => a.name.localeCompare(b.name),
-    }[sortKey];
-    return out.sort(by);
+    return sorter.sort(out);
   }
 
   const sections = $derived([
@@ -289,15 +295,9 @@
     </div>
     {#if view === "simple"}
       <input placeholder="Search apps…" bind:value={filter} />
-      <span class="muted">Sort by</span>
-      <select bind:value={sortKey}>
-        <option value="impact">Impact</option>
-        <option value="memory">Memory</option>
-        <option value="cpu">Processor</option>
-        {#if hasPower}<option value="power">Power</option>{/if}
-        <option value="net">Internet</option>
-        <option value="name">Name</option>
-      </select>
+      {#if sorter.keys.length > 1}
+        <button class="link" onclick={() => sorter.clearExtra()}>Clear extra sorting</button>
+      {/if}
       <label><input type="checkbox" bind:checked={showSystem} /> Show system processes ({systemCount})</label>
     {/if}
     <span class="grow"></span>
@@ -318,7 +318,16 @@
         {:else}
           <table class="apps">
             <thead>
-              <tr><th>Name</th><th>Started by</th><th>Impact</th><th>Memory</th><th>Processor</th>{#if hasPower}<th title="Average power over the last refresh">Power</th>{/if}<th title="Download ↓ and upload ↑ speed now; total since it started below">Internet</th><th></th></tr>
+              <tr>
+                <SortTh {sorter} col="name">Name</SortTh>
+                <SortTh {sorter} col="startedBy">Started by</SortTh>
+                <SortTh {sorter} col="impact">Impact</SortTh>
+                <SortTh {sorter} col="memory">Memory</SortTh>
+                <SortTh {sorter} col="cpu">Processor</SortTh>
+                {#if hasPower}<SortTh {sorter} col="power" title="Average power over the last refresh">Power</SortTh>{/if}
+                <SortTh {sorter} col="net" title="Download ↓ and upload ↑ speed now; total since it started below">Internet</SortTh>
+                <th></th>
+              </tr>
             </thead>
             <tbody>
               {#each showAll.has(sec.kind) || filter ? sec.items : sec.items.slice(0, LIMIT) as g (g.key)}
@@ -398,11 +407,11 @@
   h3 { margin: 0; font-size: 15px; }
   .small { font-size: 12px; }
   .apps td { vertical-align: middle; }
-  .apps th:nth-child(2), .apps td:nth-child(2) { width: 140px; }
-  .apps th:nth-child(3), .apps td:nth-child(3) { width: 90px; }
-  .apps th:nth-child(4), .apps td:nth-child(4) { width: 130px; }
-  .apps th:nth-child(5), .apps td:nth-child(5) { width: 130px; }
-  .apps th:nth-child(6), .apps td:nth-child(6) { width: 150px; }
+  .apps :global(th:nth-child(2)), .apps td:nth-child(2) { width: 140px; }
+  .apps :global(th:nth-child(3)), .apps td:nth-child(3) { width: 90px; }
+  .apps :global(th:nth-child(4)), .apps td:nth-child(4) { width: 130px; }
+  .apps :global(th:nth-child(5)), .apps td:nth-child(5) { width: 130px; }
+  .apps :global(th:nth-child(6)), .apps td:nth-child(6) { width: 150px; }
   .rate { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .block { display: block; }
   .apps td:last-child { width: 80px; }
