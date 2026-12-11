@@ -8,6 +8,8 @@
   import Sunburst from "../Sunburst.svelte";
   import SearchBox from "../SearchBox.svelte";
   import { emptySearch, forBackend, matcher } from "../search";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
   import { access, decided, isMac } from "../privacy.svelte";
 
   let drives = $state<DriveInfo[]>([]);
@@ -211,7 +213,25 @@
   }
 
   const entryMatch = $derived(matcher(entrySearch));
-  const shownEntries = $derived((scan?.entries ?? []).filter((e) => !entryMatch.test || entryMatch.test(e.path)));
+  const fileSort = new Sorter<FileItem>(
+    {
+      path: { value: (f) => f.path },
+      last_used: { value: (f) => f.last_used || null },
+      size: { value: (f) => f.size, first: -1 },
+    },
+    { col: "size", dir: -1 },
+  );
+  const shownFiles = $derived(files ? fileSort.sort(files) : null);
+  const entrySort = new Sorter<Entry>(
+    {
+      name: { value: (e) => e.name },
+      size: { value: (e) => e.size, first: -1 },
+      files: { value: (e) => e.files, first: -1 },
+      share: { value: (e) => e.size, first: -1 },
+    },
+    { col: "size", dir: -1 },
+  );
+  const shownEntries = $derived(entrySort.sort((scan?.entries ?? []).filter((e) => !entryMatch.test || entryMatch.test(e.path))));
 
   const typeSlices = $derived<Slice[]>(
     (scan?.types ?? []).map((t) => ({ label: t.category, value: t.size, key: t.category, color: typeColors[t.category] })),
@@ -345,9 +365,13 @@
         <p class="muted">Searching…</p>
       {:else if files}
         <table>
-          <thead><tr><th>File</th><th class="num">Last used</th><th class="num">Size</th></tr></thead>
+          <thead><tr>
+            <SortTh sorter={fileSort} col="path">File</SortTh>
+            <SortTh sorter={fileSort} col="last_used" num title="Click again for most recently used first">Last used</SortTh>
+            <SortTh sorter={fileSort} col="size" num>Size</SortTh>
+          </tr></thead>
           <tbody>
-            {#each files as f}
+            {#each shownFiles ?? [] as f}
               <tr><td><code class="path">{f.path}</code></td><td class="num">{ago(f.last_used)}</td><td class="num">{bytes(f.size)}</td></tr>
             {:else}
               <tr><td colspan="3" class="muted">No files match.</td></tr>
@@ -363,7 +387,12 @@
       <SearchBox bind:filter={entrySearch} placeholder="Filter this folder…" error={entryMatch.error} count={shownEntries.length} />
     </div>
     <table>
-      <thead><tr><th>Name</th><th class="num">Size</th><th class="num">Files</th><th class="num">Share</th></tr></thead>
+      <thead><tr>
+        <SortTh sorter={entrySort} col="name">Name</SortTh>
+        <SortTh sorter={entrySort} col="size" num>Size</SortTh>
+        <SortTh sorter={entrySort} col="files" num>Files</SortTh>
+        <SortTh sorter={entrySort} col="share" num>Share</SortTh>
+      </tr></thead>
       <tbody>
         {#each shownEntries.slice(0, 200) as e}
           <tr>

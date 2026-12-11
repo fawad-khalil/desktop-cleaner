@@ -3,13 +3,15 @@
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import {
     api, cleanupApi, leftoverApi,
-    type CacheInfo, type CleanResult, type Leftover, type Preview, type Target,
+    type CacheInfo, type Candidate, type CleanResult, type Leftover, type Preview, type Target,
   } from "../api";
   import { ago, bytes } from "../format";
   import CleanedStats from "../CleanedStats.svelte";
   import SearchBox from "../SearchBox.svelte";
   import { emptySearch, forBackend, matcher } from "../search";
   import { refreshCleaningStats } from "../stats.svelte";
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   let caches = $state<CacheInfo[] | null>(null);
   let leftovers = $state<Leftover[] | null>(null);
@@ -81,7 +83,15 @@
   );
 
   const reviewMatch = $derived(matcher(reviewSearch));
-  const shownItems = $derived((preview?.items ?? []).filter((i) => !reviewMatch.test || reviewMatch.test(i.path)));
+  const reviewSort = new Sorter<Candidate>(
+    {
+      path: { value: (i) => i.path },
+      last_used: { value: (i) => i.last_used || null },
+      size: { value: (i) => i.size, first: -1 },
+    },
+    { col: "size", dir: -1 },
+  );
+  const shownItems = $derived(reviewSort.sort((preview?.items ?? []).filter((i) => !reviewMatch.test || reviewMatch.test(i.path))));
   function selectMatching(on: boolean) {
     const s = new Set(selected);
     for (const i of shownItems) on ? s.add(i.path) : s.delete(i.path);
@@ -404,7 +414,12 @@
       {/if}
     {/if}
     <table>
-      <thead><tr><th></th><th>Item</th><th class="num">Last used</th><th class="num">Size</th></tr></thead>
+      <thead><tr>
+        <th></th>
+        <SortTh sorter={reviewSort} col="path">Item</SortTh>
+        <SortTh sorter={reviewSort} col="last_used" num>Last used</SortTh>
+        <SortTh sorter={reviewSort} col="size" num>Size</SortTh>
+      </tr></thead>
       <tbody>
         {#each shownItems.slice(0, 1000) as i (i.path)}
           <tr>

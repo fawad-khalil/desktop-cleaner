@@ -5,12 +5,8 @@
   import { refreshCleaningStats } from "../stats.svelte";
   import SearchBox from "../SearchBox.svelte";
   import { emptySearch, matcher } from "../search";
-
-  type Col = "name" | "publisher" | "version" | "size" | "last_used";
-  interface SortKey {
-    col: Col;
-    dir: 1 | -1;
-  }
+  import { Sorter } from "../sort.svelte";
+  import SortTh from "../SortTh.svelte";
 
   const isMac = navigator.userAgent.includes("Mac");
   const isWin = navigator.userAgent.includes("Windows");
@@ -19,8 +15,17 @@
   let error = $state("");
   let search = $state(emptySearch());
   const match = $derived(matcher(search));
-  /** Sort keys in priority order; shift-click a header to add one. */
-  let sort = $state<SortKey[]>([{ col: "size", dir: -1 }]);
+  const sorter = new Sorter<AppInfo>(
+    {
+      name: { value: (a) => a.name },
+      publisher: { value: (a) => a.publisher },
+      version: { value: (a) => a.version },
+      size: { value: (a) => a.size, first: -1 },
+      // Ascending last-used = least recently used first.
+      last_used: { value: (a) => a.last_used },
+    },
+    { col: "size", dir: -1 },
+  );
 
   /** The app being removed and the leftovers offered for it. */
   let removing = $state<AppInfo | null>(null);
@@ -34,51 +39,11 @@
     load();
   });
 
-  const cols: { col: Col; label: string; num?: boolean; first: 1 | -1 }[] = [
-    { col: "name", label: "Name", first: 1 },
-    { col: "publisher", label: "Publisher", first: 1 },
-    { col: "version", label: "Version", first: 1 },
-    { col: "size", label: "Size", num: true, first: -1 },
-    // Ascending last-used = least recently used first.
-    { col: "last_used", label: "Last used", num: true, first: 1 },
-  ];
-
-  function clickHeader(col: Col, e: MouseEvent) {
-    const first = cols.find((c) => c.col === col)!.first;
-    const i = sort.findIndex((k) => k.col === col);
-    if (e.shiftKey) {
-      // Add as the next key, flip it, or drop it on the third click.
-      if (i < 0) sort = [...sort, { col, dir: first }];
-      else if (sort[i].dir === first) sort = sort.map((k, j) => (j === i ? { col, dir: (-first) as 1 | -1 } : k));
-      else if (sort.length > 1) sort = sort.filter((_, j) => j !== i);
-    } else {
-      sort = [{ col, dir: i === 0 && sort.length === 1 ? ((-sort[0].dir) as 1 | -1) : first }];
-    }
-  }
-
-  function cmp(a: AppInfo, b: AppInfo, col: Col): number {
-    const va = a[col];
-    const vb = b[col];
-    // Unknown values always go last, whatever the direction.
-    if (va == null && vb == null) return 0;
-    if (va == null) return Infinity;
-    if (vb == null) return -Infinity;
-    if (typeof va === "number" && typeof vb === "number") return va - vb;
-    return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: "base" });
-  }
-
   const rows = $derived.by(() => {
     const list = (apps ?? []).filter(
       (a) => !match.test || match.test([a.name, a.publisher ?? "", a.location ?? ""].join(" ")),
     );
-    return [...list].sort((a, b) => {
-      for (const k of sort) {
-        const c = cmp(a, b, k.col);
-        if (c === Infinity || c === -Infinity) return c > 0 ? 1 : -1;
-        if (c) return c * k.dir;
-      }
-      return 0;
-    });
+    return sorter.sort(list);
   });
   const total = $derived((apps ?? []).reduce((a, x) => a + (x.size ?? 0), 0));
 
@@ -188,23 +153,19 @@
   <div class="toolbar">
     <strong>{apps.length}</strong><span class="muted">apps · {bytes(total)} reported</span>
     <SearchBox bind:filter={search} placeholder="Search name, publisher or location…" error={match.error} count={rows.length} />
-    {#if sort.length > 1}
-      <button class="link" onclick={() => (sort = [sort[0]])}>Clear extra sorting</button>
+    {#if sorter.keys.length > 1}
+      <button class="link" onclick={() => sorter.clearExtra()}>Clear extra sorting</button>
     {/if}
   </div>
   <div class="card">
     <table>
       <thead>
         <tr>
-          {#each cols as c}
-            {@const i = sort.findIndex((k) => k.col === c.col)}
-            <th class:num={c.num} aria-sort={i < 0 ? "none" : sort[i].dir > 0 ? "ascending" : "descending"}>
-              <button class="sort" class:on={i >= 0} onclick={(e) => clickHeader(c.col, e)} title="Click to sort; Shift-click to add as another sort column">
-                {c.label}
-                {#if i >= 0}<span class="arrow">{sort[i].dir > 0 ? "▲" : "▼"}{#if sort.length > 1}<sup>{i + 1}</sup>{/if}</span>{/if}
-              </button>
-            </th>
-          {/each}
+          <SortTh {sorter} col="name">Name</SortTh>
+          <SortTh {sorter} col="publisher">Publisher</SortTh>
+          <SortTh {sorter} col="version">Version</SortTh>
+          <SortTh {sorter} col="size" num>Size</SortTh>
+          <SortTh {sorter} col="last_used" num>Last used</SortTh>
           <th></th>
         </tr>
       </thead>
@@ -233,9 +194,6 @@
 {/if}
 
 <style>
-  .sort { all: unset; cursor: pointer; user-select: none; white-space: nowrap; }
-  .sort:hover, .sort.on { color: var(--text); }
-  .arrow { margin-left: 4px; font-size: 10px; color: var(--accent); }
   .remove { border-left: 4px solid var(--danger); }
   .check { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
   .grow { flex: 1; }
